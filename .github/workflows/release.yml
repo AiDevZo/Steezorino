@@ -42,50 +42,40 @@ jobs:
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
+  windows:
     needs: check
     if: needs.check.outputs.new == 'true'
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            script: dist
-          - os: macos-latest
-            script: dist:mac
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ needs.check.outputs.v }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
       - run: npm ci
-      - run: npm run ${{ matrix.script }} -- --publish never
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.os }}
-          if-no-files-found: error
-          path: |
-            dist/*.exe
-            dist/*.exe.blockmap
-            dist/*.dmg
-            dist/latest.yml
+      - run: npm run dist -- --publish never
+      - run: |
+          cd dist
+          printf '%s\n' "**Windows:** Crosschat-Setup-${TAG#v}.exe" "" "**Mac:** Crosschat-Mac-${TAG#v}.dmg (added a few minutes after Windows)" > notes.md
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Crosschat $TAG" --notes-file notes.md
+          gh release upload "$TAG" --clobber "Crosschat-Setup-${TAG#v}.exe" "Crosschat-Setup-${TAG#v}.exe.blockmap"
+          gh release upload "$TAG" --clobber latest.yml
+          gh release edit "$TAG" --draft=false --latest --title "Crosschat $TAG" --notes-file notes.md
 
-  publish:
-    needs: [check, build]
-    runs-on: ubuntu-latest
+  # Runs after Windows is out, so a Mac problem never holds up an update.
+  mac:
+    needs: [check, windows]
+    runs-on: macos-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
       TAG: v${{ needs.check.outputs.v }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          path: files
-          merge-multiple: true
-      - run: |
-          cd files && ls -la
-          printf '%s\n' "**Windows:** Crosschat-Setup-${TAG#v}.exe" "" "**Mac:** Crosschat-Mac-${TAG#v}.dmg" > ../notes.md
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Crosschat $TAG" --notes-file ../notes.md
-          gh release upload "$TAG" --clobber *.exe *.exe.blockmap *.dmg
-          gh release upload "$TAG" --clobber latest.yml
-          gh release edit "$TAG" --draft=false --latest --title "Crosschat $TAG" --notes-file ../notes.md
+          node-version: 24
+      - run: npm ci
+      - run: npm run dist:mac -- --publish never
+      - run: gh release upload "$TAG" --clobber "dist/Crosschat-Mac-${TAG#v}.dmg"
