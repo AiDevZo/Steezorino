@@ -10,8 +10,10 @@ const SIX_HOURS = 6 * 60 * 60_000;
 // the installer have no release address, so they skip this.
 //
 // check() answers { state: 'current' | 'found' | 'failed' | 'manual', version }.
-export function startUpdates({ feed, fetch, version, onReady, onProgress = () => {} }) {
-  if (process.platform === 'darwin') return watchOnMac(fetch, version, onReady);
+// auto(): does the user want this to happen by itself? When off, only the button in
+// Settings looks for a new version, so an older one can be kept.
+export function startUpdates({ feed, fetch, version, onReady, onProgress = () => {}, auto = () => true }) {
+  if (process.platform === 'darwin') return watchOnMac(fetch, version, onReady, auto);
   if (!feed && !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return { check: async () => ({ state: 'manual' }) };
   const u = feed ? new updater.NsisUpdater({ provider: 'generic', url: feed }) : new updater.NsisUpdater();
   if (feed) { u.forceDevUpdateConfig = true; u.updateConfigPath = path.join(path.dirname(process.execPath), 'test-update.yml'); }
@@ -37,14 +39,15 @@ export function startUpdates({ feed, fetch, version, onReady, onProgress = () =>
       return r?.isUpdateAvailable ? { state: 'found', version: r.updateInfo.version } : { state: 'current' };
     } catch { return { state: 'failed' }; }
   };
-  check();
-  setInterval(check, SIX_HOURS);
-  return { check, install: () => u.quitAndInstall(true, true) };
+  const byItself = () => { u.autoInstallOnAppQuit = !feed && auto(); if (auto()) check(); };
+  byItself();
+  setInterval(byItself, SIX_HOURS);
+  return { check, install: () => u.quitAndInstall(true, true), changed: () => { u.autoInstallOnAppQuit = !feed && auto(); } };
 }
 
 // macOS only lets apps signed with a paid Apple certificate replace themselves,
 // so on a Mac the app points to the new version instead.
-function watchOnMac(fetch, version, onReady) {
+function watchOnMac(fetch, version, onReady, auto) {
   const check = async () => {
     try {
       const r = await fetch('https://api.github.com/repos/AiDevZo/Steezorino/releases/latest');
@@ -55,8 +58,8 @@ function watchOnMac(fetch, version, onReady) {
       return { state: 'found', version: latest };
     } catch { return { state: 'failed' }; }
   };
-  check();
-  setInterval(check, SIX_HOURS);
+  if (auto()) check();
+  setInterval(() => { if (auto()) check(); }, SIX_HOURS);
   return { check };
 }
 

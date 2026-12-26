@@ -12,11 +12,14 @@ import { pathToFileURL } from 'node:url';
 // refused. OBS is given a small file that waits for Steezorino, then opens the
 // page, so it does not matter which of the two starts first.
 const FILES = { '': ['index.html', 'text/html'], 'app.js': ['app.js', 'text/javascript'], 'style.css': ['style.css', 'text/css'], 'dock-api.js': ['dock-api.js', 'text/javascript'], 'typos.js': ['typos.js', 'text/javascript'], 'settings.js': ['settings.js', 'text/javascript'], 'format.js': ['format.js', 'text/javascript'], 'layout.js': ['layout.js', 'text/javascript'], 'emoji.js': ['emoji.js', 'text/javascript'] };
+// The browser extension. Its number comes from the key in extension/manifest.json,
+// and a browser never lets a web page or another extension claim it.
+export const EXTENSION = 'chrome-extension://bfadbbhajndglgjmfblggnnjajcfclob';
 const BEHIND = 4_000_000; // unread bytes after which a stuck dock is dropped; it reloads by itself
 
 export class Dock {
-  constructor({ dir, ui, config, port = 37146, call, replay }) {
-    Object.assign(this, { ui, config, port, call, replay });
+  constructor({ dir, ui, config, port = 37146, call, replay, watching }) {
+    Object.assign(this, { ui, config, port, call, replay, watching });
     this.dir = dir;
     this.clients = new Set();
     if (!/^[\w-]{32}$/.test(config.get('dockKey') || '') || !/^[a-f0-9]{16}$/.test(config.get('dockId') || '')) this.newAddress();
@@ -70,7 +73,23 @@ export class Dock {
     return got.length === want.length && timingSafeEqual(got, want);
   }
 
+  // The browser extension says which stream is open. It can do nothing else here.
+  async fromBrowser(q, r) {
+    const head = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': EXTENSION, 'Access-Control-Allow-Headers': 'content-type', Vary: 'Origin' };
+    const end = (code, out) => { r.writeHead(code, out ? { ...head, 'Content-Type': 'application/json' } : head); r.end(out && JSON.stringify(out)); };
+    if (q.headers.host !== `127.0.0.1:${this.port}` || q.headers.origin !== EXTENSION) { r.writeHead(404); return r.end(); }
+    if (q.method === 'OPTIONS') return end(204);
+    if (q.method !== 'POST' || !/^application\/json\b/.test(q.headers['content-type'] || '')) return end(405);
+    let body = '';
+    for await (const part of q) { body += part; if (body.length > 1000) return end(413); }
+    let said;
+    try { said = JSON.parse(body); } catch { return end(400); }
+    this.watching?.(said && typeof said === 'object' ? said : {});
+    end(200, { ok: true });
+  }
+
   async serve(q, r) {
+    if (q.url === '/watching') return this.fromBrowser(q, r);
     const head = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' };
     const refuse = (code) => { r.writeHead(code, head); r.end(); };
     if (!this.allowed(q)) return refuse(404);

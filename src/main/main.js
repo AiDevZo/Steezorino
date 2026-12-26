@@ -61,8 +61,12 @@ let mainSources = []; // the chats in the main window's tabs
 const SHARED = new Set(['emote-about', 'emote-names', 'emote-list', 'emotes-reload', 'person', 'send', 'command', 'clip-ready', 'moderate', 'can-mod', 'pin', 'reconnect', 'kick-check', 'open', 'copy']);
 const POPUP_ONLY = new Set(['init', 'statuses', 'streamlink', 'overlay-lock', 'overlay-size', 'popup-close', 'emote-pick']);
 // What the Settings window may ask for, when it is a window of its own.
-const SETTINGS = new Set(['settings:save', 'popup-close', 'theme', 'autorun', 'open-data', 'clear-cache', 'obs', 'obs-reset', 'open', 'copy', 'euler-key', 'setup-watch', 'setup-paste', 'setup-reset', 'login', 'login-cancel', 'logout', 'update-install', 'update-check']);
+const SETTINGS = new Set(['settings:save', 'popup-close', 'theme', 'autorun', 'open-data', 'clear-cache', 'obs', 'obs-reset', 'open', 'copy', 'euler-key', 'setup-watch', 'setup-paste', 'setup-reset', 'login', 'login-cancel', 'logout', 'update-install', 'update-check', 'browser', 'browser-folder']);
 let settingsWin = null;
+// What the browser extension last said is being watched, and when it was heard.
+let watched = null; // { platform, channel, at }
+let heard = 0;
+const browserState = () => ({ now: watched && { platform: watched.platform, channel: watched.channel }, linked: Date.now() - heard < 75_000 });
 let settingsPage = '';
 const toSettings = (name, data) => { if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send(name, data); };
 let streaming = false; // a streaming program is running
@@ -150,7 +154,18 @@ app.whenReady().then(() => {
   };
   const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
   const calls = registerIpc(emotes, watcher, people, gotCode, picker, send);
+  let toldBrowser = JSON.stringify(browserState());
+  const tellBrowser = () => { const now = JSON.stringify(browserState()); if (now !== toldBrowser) { toldBrowser = now; send('browser', browserState()); } };
+  setInterval(tellBrowser, 15_000); // notices when the browser was closed
   dock = new Dock({
+    // Several browsers may talk at once. The stream opened last counts.
+    watching: ({ platform, channel, at }) => {
+      heard = Date.now();
+      const name = platform === 'twitch' || platform === 'kick' ? normalizeChannel(platform, channel) : null;
+      const when = Math.min(Number(at) || 0, Date.now());
+      if (name && when >= (watched?.at || 0)) watched = { platform, channel: name, at: when };
+      tellBrowser();
+    },
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
     replay: () => hub.replay({ room: 1200 }),
     call: (fn, args) => {
@@ -161,6 +176,7 @@ app.whenReady().then(() => {
     },
   });
   dock.start();
+  try { copyExtension(); } catch (e) { note('extension', e); }
   nativeTheme.themeSource = themeOf(opt().theme);
   popups = new Popups({ BrowserWindow, config, preload: path.join(here, '../preload.cjs'), ui: UI, changed: applySources, textMenu, trouble: (t) => note('popup', t) });
   createWindow();
@@ -168,8 +184,26 @@ app.whenReady().then(() => {
   popups.restore();
   // Connections do not survive sleep, and waiting for each to notice is slow.
   powerMonitor.on('resume', () => setTimeout(() => hub.reconnectAll(), 2500));
-  updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onProgress: (p) => send('update-progress', p), onReady: (v) => { updateReady = v; send('update-ready', v); drawTray(); } });
+  updates = startUpdates({ auto: () => opt().autoUpdate !== false, feed: dev?.updates, fetch, version: app.getVersion(), onProgress: (p) => send('update-progress', p), onReady: (v) => { updateReady = v; send('update-ready', v); drawTray(); } });
 });
+
+// Browsers load the extension from an ordinary folder, so a copy is kept beside
+// the settings. It is renewed when a new version of the app brings a new one.
+const extensionDir = () => path.join(app.getPath('userData'), 'browser-extension');
+function copyExtension() {
+  const from = path.join(here, '../../extension');
+  const list = ['manifest.json', 'background.js', 'where.js', 'popup.html', 'popup.js', 'icons/16.png', 'icons/32.png', 'icons/48.png', 'icons/128.png'];
+  fs.mkdirSync(path.join(extensionDir(), 'icons'), { recursive: true });
+  for (const f of list) {
+    const data = fs.readFileSync(path.join(from, f));
+    const to = path.join(extensionDir(), f);
+    if (!fs.existsSync(to) || !fs.readFileSync(to).equals(data)) fs.writeFileSync(to, data);
+  }
+}
+
+// The bar at the top is drawn by the window itself, around the usual buttons.
+// Macs keep their own.
+const barColors = (o = {}) => { const ok = (c, d) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : d); return { color: ok(o.color, '#1b1b1f'), symbolColor: ok(o.symbol, '#e9e9ec'), height: 32 }; };
 
 // Every chat that is open anywhere stays connected, once.
 function applySources() {
@@ -181,6 +215,7 @@ function createWindow() {
   const b = config.get('bounds') || { width: 1180, height: 760 };
   win = new BrowserWindow({
     ...b, minWidth: 260, minHeight: 300, backgroundColor: ['Light', 'White'].includes(opt().theme) ? '#f4f4f6' : '#191919', title: 'Steezorino', show: false,
+    ...(process.platform === 'darwin' ? {} : { titleBarStyle: 'hidden', titleBarOverlay: barColors(config.get('bar')) }),
     webPreferences: { preload: path.join(here, '../preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.once('ready-to-show', () => win.show());
@@ -383,6 +418,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
   const commit = (ui) => {
     const before = JSON.stringify([opt().notifyLive, opt().streamerMode]);
     config.set('ui', ui);
+    updates?.changed?.();
     dock.push('config', ui);
     popups.send('config', ui);
     if (before !== JSON.stringify([opt().notifyLive, opt().streamerMode])) { live.soon(); watchStreaming(); }
@@ -423,6 +459,9 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
     commit({ ...config.get('ui'), settings, rev: ++rev });
     if (win && !win.isDestroyed()) win.webContents.send('settings', { settings, rev });
   });
+  handle('bar', (o) => { config.set('bar', o); if (process.platform !== 'darwin') win.setTitleBarOverlay(barColors(o)); });
+  handle('browser', () => ({ ...browserState(), folder: extensionDir() }));
+  handle('browser-folder', () => { shell.openPath(extensionDir()); });
   handle('settings-open', (page) => openSettingsWindow(page));
   handle('theme', (t) => { nativeTheme.themeSource = themeOf(t); });
   handle('autorun', (on) => { if (app.isPackaged && !dev) app.setLoginItemSettings({ openAtLogin: Boolean(on) }); });

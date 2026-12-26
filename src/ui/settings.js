@@ -5,6 +5,8 @@ import { TIME_FORMATS, HOTKEYS, hotkey, comboOf, goodCombo, parseLengths, shortL
 
 let open = 'General';
 let refresh = null;
+let linkShown = null; // draws whether the browser extension is connected
+window.api.onBrowser?.((r) => linkShown?.(r));
 // Settings were changed somewhere else, so what is on the page is out of date.
 export const refreshSettings = () => refresh?.();
 
@@ -167,7 +169,7 @@ const PAGES = {
         box('hideDeleted', 'Hide deleted messages'),
         pick('timeFormat', 'Message timestamp format', TIME_FORMATS, 'a = AM or PM, zzz = milliseconds'),
         box('events', 'Show subs, gifts, follows and raids'),
-        h('ul', { class: 'free colors' }, [['twitch-sub', 'Twitch subs'], ['kick', 'Kick subs, gifts and Kicks'], ['youtube', 'YouTube Super Chats and members'], ['tiktok', 'TikTok gifts'], ['news', 'Announcements, bots, raids and first messages'], ['streak', 'Watch streaks'], ['hl', 'Your highlights']].map(([c, t]) => h('li', {}, h('i', { class: `mark-${c}` }), t))),
+        h('ul', { class: 'free colors' }, [['twitch-sub', 'Twitch subs and gifted subs'], ['kick', 'Kick subs and gifted subs'], ['money', 'Bits, Kicks, Super Chats and YouTube members'], ['tiktok', 'TikTok gifts'], ['news', 'Announcements and first messages'], ['streak', 'Raids and watch streaks'], ['hl', 'Your highlights']].map(([c, t]) => h('li', {}, h('i', { class: `mark-${c}` }), t))),
         pick('maxLines', 'Limit message height', [[0, 'Never'], ...[2, 3, 4, 5].map((n) => [n, `${n} lines`])], 'Click a shortened message to see all of it.'),
         pick('deletedLimit', 'Limit length of deleted messages', [[0, 'No limit'], ...[50, 100, 200, 300, 400].map((n) => [n, `${n} characters`])]),
         h('hr'),
@@ -254,6 +256,29 @@ const PAGES = {
   'External tools': () => [['Streamlink', text('Streamlink plays a stream in your own video player. It is a free program you install yourself. ', link('Get streamlink', 'https://streamlink.github.io/install.html')),
     row('Streamlink path', h('input', { type: 'text', 'aria-label': 'Streamlink path', placeholder: 'Leave empty if it is installed normally', spellcheck: false, value: S().streamlinkPath, onchange: (e) => { S().streamlinkPath = e.target.value.trim().replace(/^"|"$/g, ''); changed(); } })),
     pick('streamlinkQuality', 'Preferred quality', [['best', 'Source'], ['1080p60,1080p,best', 'Up to 1080p'], ['720p60,720p,best', 'Up to 720p'], ['480p,360p,worst', 'Low'], ['audio_only,worst', 'Audio only']])]],
+  'Browser extension': () => {
+    const state = h('p', { class: 'link-state', role: 'status' });
+    const show = ({ linked, now }) => {
+      state.className = `link-state ${linked ? 'on' : ''}`;
+      state.textContent = !linked ? 'Not connected yet. This changes by itself once the extension is added.'
+        : now ? `Connected. Watching now: ${now.channel} on ${now.platform === 'kick' ? 'Kick' : 'Twitch'}.` : 'Connected. Open a Twitch or Kick stream in your browser.';
+    };
+    const steps = h('ol', { class: 'steps' });
+    const copy = (t) => { const b = h('button', { class: 'alt-btn', onclick: async () => { await api.copy(t); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); } }, 'Copy'); return b; };
+    api.browser().then((r) => {
+      show(r);
+      steps.replaceChildren(
+        h('li', {}, 'In Chrome, Edge or Brave, paste this in the address bar and press Enter', h('div', { class: 'opt' }, h('code', {}, 'chrome://extensions'), copy('chrome://extensions'))),
+        h('li', {}, 'Turn on Developer mode. In Chrome the switch is at the top right'),
+        h('li', {}, 'Click Load unpacked. In the window that opens, paste this into the Folder box, then click Select Folder', h('div', { class: 'opt' }, h('code', {}, r.folder), copy(r.folder))),
+        h('li', {}, 'Open a stream on Twitch or Kick. In Steezorino, make a new tab and click Watching now'));
+    });
+    linkShown = show;
+    return [
+      ['Watching now', text('A small extension for your browser. A tab set to Watching now shows the chat of whatever Twitch or Kick stream you have open, and changes when you switch streams.'), h('div', { class: 'free' }, state)],
+      ['Add it to your browser', h('div', { class: 'free' }, steps), text('It only sees Twitch and Kick pages, and only talks to Steezorino on this computer. After a Steezorino update, restart your browser to update the extension too.')],
+    ];
+  },
   'OBS dock': () => {
     const el = h('div', { class: 'free' });
     api.obs().then((info) => el.replaceChildren(...obsSteps(info)));
@@ -261,11 +286,12 @@ const PAGES = {
   },
   About: () => [
     ['Steezorino', text(`Version ${version}`), text('Your Twitch, Kick, YouTube and TikTok chats in one window. ', link('See it on GitHub', 'https://github.com/AiDevZo/Steezorino'))],
-    ['Updates', h('div', { class: 'free' }, updateBox())],
+    ['Updates', h('div', { class: 'free' }, updateBox()), box('autoUpdate', 'Update by itself')],
+    ['Older versions', text('To go back, untick Update by itself, then download the version you want and install it over this one. Your chats and sign-ins stay. '), h('div', { class: 'free' }, h('button', { class: 'alt-btn', onclick: () => api.open('https://github.com/AiDevZo/Steezorino/releases') }, 'See all versions')), text('Versions before 1.10 do not have this switch and will update again when closed.')],
   ],
 };
-const GROUPS = [['General'], ['Accounts', 'Nicknames'], ['Commands', 'Highlights', 'Ignores', 'Filters'], ['Hotkeys', 'Moderation', 'Live Notifications', 'External tools', 'OBS dock']];
-const ICON = { General: 'gear', Accounts: 'person', Nicknames: 'person', Commands: 'slash', Highlights: 'alert', Ignores: 'block', Filters: 'filter', Hotkeys: 'keys', Moderation: 'shield', 'Live Notifications': 'live', 'External tools': 'play', 'OBS dock': 'dock', About: 'info' };
+const GROUPS = [['General'], ['Accounts', 'Nicknames'], ['Commands', 'Highlights', 'Ignores', 'Filters'], ['Hotkeys', 'Moderation', 'Live Notifications', 'External tools', 'Browser extension', 'OBS dock']];
+const ICON = { General: 'gear', Accounts: 'person', Nicknames: 'person', Commands: 'slash', Highlights: 'alert', Ignores: 'block', Filters: 'filter', Hotkeys: 'keys', Moderation: 'shield', 'Live Notifications': 'live', 'External tools': 'play', 'Browser extension': 'live', 'OBS dock': 'dock', About: 'info' };
 
 const section = ([title, ...rows]) => h('section', { class: 'sec' }, h('h3', {}, `${title}:`), rows.flat().filter(Boolean));
 

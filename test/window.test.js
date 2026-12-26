@@ -7,6 +7,13 @@ import { kickModes } from '../src/main/connectors/kick.js';
 import { twitchModes } from '../src/main/connectors/twitch.js';
 import { shortTime, pacer } from '../src/main/connectors/base.js';
 import { Hub } from '../src/main/hub.js';
+import { Dock, EXTENSION } from '../src/main/dock.js';
+import { channelOf } from '../extension/where.js';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 
 test('splits: place, order, repair', () => {
   const one = tidy(null, ['a', 'b']);
@@ -87,4 +94,38 @@ test('a busy chat does not push out a quiet one, and order stays', () => {
   assert.equal(all.at(-1).data.id, 'b5999');
   assert.ok(hub.replay({ room: 100 }).length <= 100);
   assert.deepEqual([...new Set(hub.replay({ keys: new Set(['a']) }).map((x) => x.data.key))], ['a']);
+});
+test('the browser extension knows a channel page from any other page', () => {
+  const c = (u) => { const x = channelOf(u); return x && `${x.platform}:${x.channel}`; };
+  assert.equal(c('https://www.twitch.tv/Jynxzi'), 'twitch:Jynxzi');
+  assert.equal(c('https://www.twitch.tv/jynxzi?referrer=raid'), 'twitch:jynxzi');
+  assert.equal(c('https://www.twitch.tv/jynxzi/about'), 'twitch:jynxzi');
+  assert.equal(c('https://m.twitch.tv/tfue'), 'twitch:tfue');
+  assert.equal(c('https://www.twitch.tv/popout/tfue/chat?popout='), 'twitch:tfue');
+  assert.equal(c('https://www.twitch.tv/moderator/tfue'), 'twitch:tfue');
+  assert.equal(c('https://player.twitch.tv/?channel=tfue&parent=x'), 'twitch:tfue');
+  assert.equal(c('https://kick.com/some-one'), 'kick:some-one');
+  assert.equal(c('https://player.kick.com/xqc'), 'kick:xqc');
+  assert.equal(c('https://kick.com/popout/xqc/chat'), 'kick:xqc');
+  for (const u of ['https://www.twitch.tv/', 'https://www.twitch.tv/directory/following', 'https://www.twitch.tv/videos/123', 'https://www.twitch.tv/settings/profile', 'https://kick.com/', 'https://kick.com/browse', 'https://kick.com/xqc/videos/abc-1', 'https://kick.com/category/irl', 'https://kick.com.evil.com/xqc', 'https://eviltwitch.tv/x1', 'http://www.twitch.tv/tfue', 'https://google.com/twitch.tv/tfue', 'javascript:1', '', 'https://www.twitch.tv/<b>']) assert.equal(c(u), null, u);
+});
+test('only the extension itself may say what is watched', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dock-')); const data = { }; const got = [];
+  const dock = new Dock({ dir, ui: dir, port: 37199, config: { get: (k) => data[k], set: (k, v) => { data[k] = v; } }, call: () => {}, replay: () => [], watching: (x) => got.push(x) });
+  dock.start(); await new Promise((r) => dock.server.on('listening', r));
+  const ask = (headers, body = '{"platform":"twitch","channel":"tfue"}', method = 'POST', host = '127.0.0.1:37199') => new Promise((ok) => { const q = http.request({ port: 37199, host: '127.0.0.1', path: '/watching', method, headers: { host, 'content-type': 'application/json', ...headers } }, (r) => { r.resume(); ok(r.statusCode); }); q.end(method === 'POST' ? body : undefined); });
+  assert.equal(await ask({ origin: EXTENSION }), 200);
+  assert.equal(await ask({}), 404);
+  assert.equal(await ask({ origin: 'https://evil.com' }), 404);
+  assert.equal(await ask({ origin: 'null' }), 404);
+  assert.equal(await ask({ origin: `chrome-extension://${'a'.repeat(32)}` }), 404);
+  assert.equal(await ask({ origin: EXTENSION }, undefined, 'POST', 'evil.com:37199'), 404);
+  assert.equal(await ask({ origin: EXTENSION }, 'x'.repeat(5000)), 413);
+  assert.equal(await ask({ origin: EXTENSION }, 'nope'), 400);
+  assert.equal(await ask({ origin: EXTENSION }, undefined, 'GET'), 405);
+  assert.equal(got.length, 1);
+  const key = JSON.parse(fs.readFileSync(new URL('../extension/manifest.json', import.meta.url))).key;
+  const id = [...createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32)].map((x) => String.fromCharCode(97 + parseInt(x, 16))).join('');
+  assert.equal(EXTENSION, `chrome-extension://${id}`);
+  dock.stop(); dock.server.closeAllConnections();
 });

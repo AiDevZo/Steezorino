@@ -56,7 +56,7 @@ const defaults = {
   headUptime: false, headViewers: false, headCategory: false, headTitle: false, badgesOff: [], readable: true, comma: true, boldNames: true, colorNames: true, linksDouble: false,
   // The other pages
   nicknames: [], commands: [], filters: [], hotkeys: {}, timeouts: [1, 10, 60, 1440, 10080], notifyLive: [], notifySound: false,
-  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, highlightsTab: false, history: false, historyAsked: false,
+  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, autoUpdate: true, highlightsTab: false, history: false, historyAsked: false,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 // Saved settings over the defaults. A setting damaged by hand goes back to its default.
@@ -140,6 +140,8 @@ async function init() {
   api.onUpdateReady(showUpdate);
   if (got.updateReady) showUpdate(got.updateReady);
   version = got.version;
+  $('#app-name').textContent = `Steezorino ${version}`;
+  document.body.classList.toggle('mac', Boolean(mac));
   hasEulerKey = got.hasEulerKey;
   if (dock) { document.body.classList.add('dock'); api.onConfig(follow); }
   if (popup) drawFrame(got);
@@ -151,6 +153,7 @@ async function init() {
     clearTimeout(redraw);
     redraw = setTimeout(render, 120);
   });
+  if (!dock) { api.onBrowser(onBrowser); browser = await api.browser(); for (const t of cfg.tabs) for (const s of t.splits) if (s.watching) putWatched(s); }
   api.onEmotePick?.(({ split, item }) => (views.find((v) => v.s?.id === split) || theView())?.insert?.(item));
   api.onLive((l) => { onAir = l; drawTabs(); for (const v of views) v.drawLive?.(); });
   api.onStreaming((on) => { streaming = on; for (const v of views) v.drawLive?.(); });
@@ -188,7 +191,12 @@ function applySettings() {
   const root = document.documentElement;
   const set = (k, v) => root.style.setProperty(k, v);
   const now = s.theme === 'System' ? (LIGHT.matches ? s.lightTheme : s.darkTheme) : s.theme;
-  if (now !== theme) { theme = now; root.dataset.theme = now.toLowerCase(); }
+  if (now !== theme) {
+    theme = now;
+    root.dataset.theme = now.toLowerCase();
+    const css = getComputedStyle(root);
+    if (!dock) api.bar?.({ color: css.getPropertyValue('--bar').trim(), symbol: css.getPropertyValue('--text').trim() });
+  }
   colorCache.clear();
   api.theme?.(s.theme);
   api.zoom?.(s.zoom);
@@ -596,17 +604,15 @@ function drawBadge(b) {
   return img;
 }
 
-// Chat bots, by their badge or by name where a site has no badge for them.
-const BOTS = new Set(['nightbot', 'streamelements', 'streamlabs', 'moobot', 'fossabot', 'wizebot', 'botrix', 'botrixoficial', 'kickbot', 'sery_bot', 'soundalerts', 'streamlootsbot', 'pokemoncommunitygame', 'own3d', 'mixitupapp', 'coebot', 'phantombot', 'deepbot', 'stay_hydrated_bot', 'blerp', 'tangiabot', 'streamcaptainbot', 'frostytoolsdotcom', 'creatisbot', 'songlistbot', 'dixperbro', 'lolrankbot', 'thepositivebot', 'supibot', 'buttsbot', 'titlechange_bot', 'restreambot', 'streamerbot', 'streamer.bot']);
-const isBot = (u) => Boolean(u && ((u.badges || []).some((b) => b.type === 'bot') || BOTS.has(String(u.login || u.name || '').replace(/^@/, '').toLowerCase())));
 // The color of a message's mark beside the scrollbar, or none.
 function markOf(el) {
   const is = (c) => el.classList.contains(c);
   if (is('hl')) return 'hl';
-  if (is('first') || is('notice') || is('raid')) return 'news';
-  if (is('streak')) return 'streak';
+  if (is('first') || is('notice')) return 'news';
+  if (is('streak') || is('raid')) return 'streak';
+  if (is('bits') || is('from-youtube') || (is('from-kick') && is('gift'))) return 'money';
   if (is('follow') || !is('ev')) return '';
-  return ['kick', 'youtube', 'tiktok'].find((p) => is(`from-${p}`)) || 'twitch-sub';
+  return ['kick', 'tiktok'].find((p) => is(`from-${p}`)) || 'twitch-sub';
 }
 
 let odd = false;
@@ -625,7 +631,7 @@ function drawMessage(m, tools) {
     if (m.user.login && m.user.login.toLowerCase() !== m.user.name.toLowerCase()) b.title = `@${m.user.login}`;
     return b;
   };
-  const el = h('div', { class: `m${odd ? ' odd' : ''}${m.hl ? ' hl' : ''}${m.gone ? ' gone' : ''}${m.history ? ' old' : ''}${m.first ? ' first' : ''}${m.kind === 'event' ? ` ev ${m.eventType} from-${m.platform}` : isBot(m.user) ? ' bot' : ''}` });
+  const el = h('div', { class: `m${odd ? ' odd' : ''}${m.hl ? ' hl' : ''}${m.gone ? ' gone' : ''}${m.history ? ' old' : ''}${m.first ? ' first' : ''}${m.kind === 'event' ? ` ev ${m.eventType} from-${m.platform}` : m.platform === 'twitch' && m.amount ? ' bits' : ''}` });
   el.msg = m;
   if (m.reply) {
     const to = h('span', { class: 'at' }, `@${m.reply.name}`);
@@ -649,7 +655,7 @@ function drawMessage(m, tools) {
     if (m.amount) el.append(h('span', { class: 'amt' }, m.amount));
     if (!m.parts.length) return el;
     el.append(h('br'));
-  } else if (m.first) el.append(h('span', { class: 'tiny' }, 'First message'));
+  } else if (m.first) el.prepend(h('div', { class: 'first-tag' }, 'First message'));
   el.append(...badgesOf(m.user));
   const body = h('span', { class: `body${m.action ? ' act' : ''}` }, drawParts(m.parts));
   if (m.action) body.style.color = color;
@@ -775,7 +781,7 @@ class Log {
   markSoon() { if (!S().hideMarks) this.markTimer ??= setTimeout(() => { this.markTimer = null; this.drawMarks(); }, 400); }
   drawMarks() {
     if (!this.el.isConnected || document.hidden) return;
-    const all = this.el.querySelectorAll('.m.hl, .m.first, .m.ev');
+    const all = this.el.querySelectorAll('.m.hl, .m.first, .m.ev, .m.bits');
     const total = this.el.scrollHeight;
     if (!all.length || S().hideMarks) { if (this.marks.childElementCount) this.marks.replaceChildren(); return; }
     this.marks.replaceChildren(...[...all].filter(markOf).map((m) => { const i = h('i', { class: `mark-${markOf(m)}` }); i.style.top = `${(m.offsetTop / total) * 100}%`; return i; }));
@@ -823,7 +829,7 @@ class Log {
     if (!list.length) return;
     // More than fits would be drawn only to be removed again.
     this.el.append(...(this.follow && !this.holds.size ? list.slice(-live()) : list).map((m) => this.draw(m)));
-    if (list.some((m) => m.hl || m.first || m.kind === 'event') || this.marks.childElementCount) this.markSoon();
+    if (list.some((m) => m.hl || m.first || m.amount || m.kind === 'event') || this.marks.childElementCount) this.markSoon();
     if (this.follow) {
       if (this.holds.size) this.trim(KEEP * 4); else { this.trim(); this.stick(true); }
       return;
@@ -1164,7 +1170,7 @@ class SplitView {
     this.sent = [];
     this.leave = new Set(); // words the user put back after a fix
     this.picked = {}; // Kick emotes put in from the tray: name -> number
-    if (!split.sources.length) return this.drawSetup();
+    if (!split.sources.length) return split.watching ? this.drawWaiting() : this.drawSetup();
     this.drawChat();
   }
 
@@ -1197,7 +1203,19 @@ class SplitView {
     this.el.append(h('div', { class: 'setup' },
       h('h2', {}, 'Which chats go here?'),
       h('div', { class: 'dim' }, 'Fill in any you use. They merge into one feed. For two channels on one platform, put a comma between them.'),
+      watchButton(this.s),
       channelForm(this.s, 'Open chat', many ? () => this.close() : null, 'Remove split')));
+  }
+
+  // Following the browser, but no stream was seen there yet.
+  drawWaiting() {
+    if (dock) { this.el.append(h('div', { class: 'setup dim' }, 'Open a Twitch or Kick stream in your browser, and its chat shows up here.')); return; }
+    const linked = browser.linked;
+    this.el.append(h('div', { class: 'setup' },
+      h('h2', {}, 'Watching now'),
+      h('p', {}, linked ? 'Open a Twitch or Kick stream in your browser. Its chat shows up here by itself.' : 'This needs the Steezorino browser extension. It takes about a minute to add.'),
+      h('div', { class: 'btns' }, linked ? null : h('button', { class: 'main', onclick: () => showSettings('Browser extension') }, 'Add the extension'),
+        h('button', { class: 'alt-btn', onclick: () => { this.s.watching = false; save(); render(); } }, 'Choose a channel instead'))));
   }
 
   drawChat() {
@@ -1205,7 +1223,8 @@ class SplitView {
     this.chips = h('div', { class: 'chips' });
     const head = h('div', {
       class: 'head', draggable: !dock, ondragstart: (e) => dragSplit(e, s),
-    }, s.title ? h('span', { class: 'title' }, s.title) : null, this.chips, h('span', { class: 'grow' }),
+    }, s.title ? h('span', { class: 'title' }, s.title) : null,
+    s.watching && !dock ? h('span', { class: 'watch-tag', title: 'Watching now: this follows the stream open in your browser' }, lineIcon('live')) : null, this.chips, h('span', { class: 'grow' }),
     this.modes = h('span', { class: 'modes' }),
     this.pinBack = h('button', { class: 'icon small', hidden: true, title: 'Show the pinned message again', 'aria-label': 'Show the pinned message again', onclick: () => this.showPins() }, lineIcon('pin')),
     this.shield = h('button', { class: 'icon small', hidden: true, 'aria-pressed': false, title: 'Moderation mode', 'aria-label': 'Moderation mode', onclick: () => this.setModMode(!s.modMode) }, lineIcon('shield')),
@@ -1288,6 +1307,7 @@ class SplitView {
       ...(adds ? this.addItems() : []),
       mine && ['Change channel', () => editSplit(s), { key: 'change' }],
       mine && !adds && ['Add a chat', null, { sub: this.addItems().slice(0, -1) }],
+      mine && ['Watching now', () => followBrowser(s, !s.watching), { check: Boolean(s.watching) }],
       mine && ['Close', () => this.close(), { key: 'closeSplit' }],
       popup && ['Close', () => api.popupClose()],
       '-',
@@ -2112,6 +2132,29 @@ function openPage(src) {
 }
 
 // The platform boxes, used for a new split and for editing one.
+/* "Watching now": a split that follows the Twitch or Kick stream open in the
+   browser. The browser extension says which one that is. */
+let browser = { now: null, linked: false };
+function onBrowser(next) {
+  const was = browser.linked;
+  browser = next;
+  if (cfg.tabs.some((t) => t.splits.map((s) => s.watching && putWatched(s)).some(Boolean))) { save(); render(); syncSources(); }
+  else if (was !== browser.linked && tab()?.splits.some((s) => s.watching && !s.sources.length)) render();
+}
+// Puts what is being watched in a split. True if that changed it.
+function putWatched(s) {
+  const { now } = browser;
+  if (!now || (s.sources[0] && s.sources[0].platform === now.platform && s.sources[0].channel === now.channel)) return false;
+  Object.assign(s, { sources: [{ ...now }], hidden: [], noSend: [] });
+  return true;
+}
+async function followBrowser(s, on) {
+  s.watching = on;
+  if (on) { browser = await api.browser(); putWatched(s); }
+  save(); render(); syncSources();
+}
+const watchButton = (s) => (dock ? null : h('button', { type: 'button', class: 'watch-now', onclick: () => { if ($('#dlg').open) closeDialog(); followBrowser(s, true); } }, lineIcon('live'), h('span', {}, h('b', {}, 'Watching now'), h('span', { class: 'dim' }, 'Follow the Twitch or Kick stream open in your browser'))));
+
 function channelForm(split, okText, onCancel, cancelText = 'Cancel') {
   const rows = {};
   const title = h('input', { type: 'text', value: split.title || '', maxLength: 40, id: `t-${split.id}`, placeholder: 'optional' });
@@ -2139,6 +2182,7 @@ function channelForm(split, okText, onCancel, cancelText = 'Cancel') {
       if (bad) return;
       if (!out.size) { general.textContent = 'Enter at least one channel.'; return; }
       split.sources = [...out.values()];
+      split.watching = false;
       split.title = title.value.trim();
       split.hidden = split.hidden.filter((k) => out.has(k));
       $('#dlg').close();
@@ -2159,7 +2203,7 @@ function openDialog(...kids) {
   return d;
 }
 const closeDialog = () => $('#dlg').close();
-function editSplit(s) { openDialog(h('h2', {}, 'Change or add channels'), h('p', {}, 'Separate two channels on one platform with a comma.'), channelForm(s, 'Save', closeDialog)); }
+function editSplit(s) { openDialog(h('h2', {}, 'Change or add channels'), watchButton(s), h('p', {}, 'Separate two channels on one platform with a comma.'), channelForm(s, 'Save', closeDialog)); }
 // Adds one more platform to a split. The streamer's name is filled in, because
 // most use the same one everywhere.
 function addChat(split, p) {
@@ -2723,6 +2767,11 @@ addTabBtn.onclick = addTab;
 $('#add-split').onclick = () => addSplit();
 $('#clip').onclick = clipThat;
 $('#who').onclick = () => showSettings('Accounts');
+{
+  const el = svg('svg', { viewBox: '0 0 16 16', class: 'line-icon', 'aria-hidden': 'true' });
+  el.append(svg('path', { fill: 'currentColor', 'fill-rule': 'evenodd', d: 'M6.46 3.03L6.76 0.81L9.24 0.81L9.54 3.03L10.43 3.40L12.21 2.04L13.96 3.79L12.60 5.57L12.97 6.46L15.19 6.76L15.19 9.24L12.97 9.54L12.60 10.43L13.96 12.21L12.21 13.96L10.43 12.60L9.54 12.97L9.24 15.19L6.76 15.19L6.46 12.97L5.57 12.60L3.79 13.96L2.04 12.21L3.40 10.43L3.03 9.54L0.81 9.24L0.81 6.76L3.03 6.46L3.40 5.57L2.04 3.79L3.79 2.04L5.57 3.40zM8 5.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z' }));
+  $('#settings').append(el);
+}
 $('#settings').onclick = () => showSettings('General');
 $('#pin').onclick = () => { S().onTop = !S().onTop; save(); applySettings(); };
 

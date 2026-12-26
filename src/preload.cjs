@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron');
 const call = (name) => (...args) => ipcRenderer.invoke(name, ...args);
 const on = (name) => (fn) => ipcRenderer.on(name, (_e, data) => fn(data));
 contextBridge.exposeInMainWorld('api', {
+  bar: call('bar'), browser: call('browser'), browserFolder: call('browser-folder'), onBrowser: on('browser'),
   openSettings: call('settings-open'), saveSettings: call('settings:save'), onSettings: on('settings'), onSettingsPage: on('settings-page'), clipReady: call('clip-ready'),
   init: call('init'), obs: call('obs'), obsReset: call('obs-reset'), saveConfig: call('config:save'), normalize: call('normalize'), setSources: call('sources'),
   reconnect: call('reconnect'), kickCheck: call('kick-check'), open: call('open'), onTop: call('on-top'), tray: call('tray'), wake: call('wake'),

@@ -7,15 +7,19 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="title">
+  <span id="app-name">Steezorino</span>
+  <span class="grow"></span>
+  <button id="who" class="ghost"></button>
+  <button id="settings" class="icon" title="Settings (Ctrl+P)" aria-label="Settings"></button>
+</div>
 <header id="bar">
   <div id="tabs" role="tablist"><button id="add-tab" class="icon" title="New tab" aria-label="New tab">+</button></div>
   <div id="tools">
   <button id="update" class="main" hidden></button>
-  <button id="who" class="ghost"></button>
   <button id="add-split" class="ghost">Add split</button>
   <button id="clip" class="ghost" title="Make a clip of the stream (Alt+X)">Clip that</button>
   <button id="pin" class="ghost" aria-pressed="false" title="Keep this window above others">Pin on top</button>
-  <button id="settings" class="ghost">Settings</button>
   </div>
 </header>
 <div id="mid">
