@@ -15,24 +15,36 @@ concurrency: release
 jobs:
   release:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - run: npm ci
       - run: npm test
       - id: version
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          v="v$(node -p "require('./package.json').version")"
-          if gh release view "$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+          v="$(node -p "require('./package.json').version")"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          # latest.yml goes up last, so its presence means the release is whole.
+          if gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest.yml; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
       - if: steps.version.outputs.new == 'true'
-        shell: bash
-        run: |
-          npm pkg set repository="github:$GITHUB_REPOSITORY"
-          npm run release
+        run: npm run dist -- --publish never
+      - if: steps.version.outputs.new == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.v }}
+        run: |
+          cd dist
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Crosschat $TAG" --notes "Windows installer: Crosschat-Setup-${TAG#v}.exe"
+          gh release upload "$TAG" --clobber "Crosschat-Setup-${TAG#v}.exe" "Crosschat-Setup-${TAG#v}.exe.blockmap"
+          gh release upload "$TAG" --clobber latest.yml
+          gh release edit "$TAG" --draft=false --latest --title "Crosschat $TAG" --notes "Windows installer: Crosschat-Setup-${TAG#v}.exe"

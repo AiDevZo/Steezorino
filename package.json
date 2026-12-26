@@ -10,8 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win nsis --x64",
-    "release": "electron-builder --win nsis --x64 --publish always"
+    "dist": "electron-builder --win nsis --x64"
   },
   "devDependencies": {
     "electron": "45.8.2",
