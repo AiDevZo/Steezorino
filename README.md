@@ -56,7 +56,7 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 - ✍️ Sends to Twitch and Kick at the same time
 - 😀 Emote tray with 7TV, Twitch and Kick emotes. Point at any emote to see its name
 - 🔨 Mod tools: delete messages, time out and ban, with a click or by typing commands like `/timeout`
-- 📌 Pinned messages, badges and user cards
+- 📌 Pinned messages, badges and user cards. Streamers and mods can pin Twitch messages too
 - 🎥 Fits inside OBS as a dock
 - 🔄 Updates itself on Windows
 

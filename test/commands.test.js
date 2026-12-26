@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Commands, COMMAND_SCOPES, parseCommand, seconds, spell } from '../src/main/commands.js';
+import { Accounts } from '../src/main/accounts.js';
+import { People } from '../src/main/people.js';
 
 const setup = ({ scopes = COMMAND_SCOPES, me = '1', answer = () => ({ ok: true, status: 200, body: {} }), messages = [], site = () => null } = {}) => {
   const asked = [];
@@ -86,4 +88,24 @@ test('kick clear stops when it is not allowed or too fast', async () => {
   assert.match(await slow.ki('/clear'), /^Deleted 20 messages. Then it stopped/);
   const one = setup({ messages: messages.slice(0, 1), answer: () => ({ ok: false, status: 403, body: {} }) });
   await assert.rejects(one.ki('/clear'), /need to be a mod/);
+});
+
+test('pinning on twitch, and who may', async () => {
+  const asked = [];
+  let status = 204;
+  const a = new Accounts({ fetch: async (u, o) => { asked.push([o.method, u.replace('http://t', '')]); return { ok: status < 300, status, json: async () => ({}) }; }, secrets: { get: () => ({ token: 't', userId: '1' }) }, endpoints: { twitchApi: 'http://t' } });
+  const id = 'abcd-1234-ef';
+  await a.twitchSetPin({ roomId: '7' }, id, 20);
+  await a.twitchSetPin({ roomId: '7' }, id, 0);
+  await a.twitchSetPin({ roomId: '7' }, id, null);
+  const q = `/helix/chat/pins?broadcaster_id=7&moderator_id=1&message_id=${id}`;
+  assert.deepEqual(asked, [['PUT', `${q}&duration_seconds=1200`], ['PUT', q], ['DELETE', q]]);
+  await assert.rejects(a.twitchSetPin({ roomId: '7' }, id, 500), /how long/);
+  await assert.rejects(a.twitchSetPin({ roomId: '7' }, '', 5), /cannot be pinned/);
+  status = 403;
+  await assert.rejects(a.twitchSetPin({ roomId: '7' }, id, 5), /let mods pin/);
+
+  const p = new People({ fetch: async (u) => ({ ok: true, json: async () => ({ is_moderator: u.includes('/yes/') }) }), endpoints: { kickSite: '' }, accounts: { summary: () => ({ twitch: { name: 'me', userId: '1' }, kick: { name: 'me', userId: '2' } }) } });
+  const may = (platform, channel, owner, canMod) => p.canMod({ platform, channel, canMod, meta: { roomId: owner, userId: owner } });
+  assert.deepEqual(await Promise.all([may('twitch', 'a', '1'), may('twitch', 'a', '9', true), may('twitch', 'a', '9', false), may('kick', 'no', 2), may('kick', 'yes', 9), may('kick', 'no', 9)]), [true, true, false, true, true, false]);
 });

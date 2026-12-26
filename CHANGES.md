@@ -1,5 +1,4 @@
 ### What's new
 
-- Mods and streamers can type commands like /clear, /timeout and /ban. Type / to see the list
-- Point at an emote to see it larger, with its name and where it comes from
-- Twitch asks you to sign in once more before commands like /slow and /announce work. Open Settings and click the Allow button
+- Streamers and mods can pin Twitch messages. Point at a message, click the pin and choose how long. Unpin is on the pinned message
+- On Kick, the same pin opens Kick's own chat, because Kick does not let apps pin yet

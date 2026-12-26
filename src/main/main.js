@@ -115,7 +115,7 @@ app.whenReady().then(() => {
   const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
   const calls = registerIpc(emotes, watcher, people, gotCode, picker);
   // What the OBS dock may ask for. Sign-in, setup and settings stay in the window.
-  const forDock = new Set(['emote-about', 'emote-names', 'emote-list', 'person', 'send', 'command', 'moderate', 'reconnect', 'kick-check', 'open', 'copy']);
+  const forDock = new Set(['emote-about', 'emote-names', 'emote-list', 'person', 'send', 'command', 'moderate', 'can-mod', 'pin', 'reconnect', 'kick-check', 'open', 'copy']);
   dock = new Dock({
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
     replay: () => hub.replay(),
@@ -286,6 +286,13 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
     : accounts.loginKick())));
   handle('login-cancel', (p) => accounts.cancel(p));
   handle('logout', (p) => accounts.logout(p));
+  handle('can-mod', (key) => { const c = hub.get(key); return ['twitch', 'kick'].includes(c?.platform) ? people.canMod(c) : false; });
+  handle('pin', (key, id, minutes) => attempt(async () => {
+    const c = hub.get(key);
+    if (c?.platform !== 'twitch') throw new Error('Only Twitch lets apps pin.');
+    await accounts.twitchSetPin(c.meta, String(id || ''), minutes);
+    c.lookForPin?.(true);
+  }));
   handle('moderate', (key, action, what) => attempt(() => {
     const c = hub.get(key);
     if (!c) throw new Error('This channel is not open.');

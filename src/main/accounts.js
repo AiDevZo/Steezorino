@@ -156,6 +156,24 @@ export class Accounts {
     } catch { return { ok: false }; }
   }
 
+  // Pins a message, or takes a pin down with minutes === null. No minutes
+  // keeps it up until the stream ends. Twitch allows half an hour at most otherwise.
+  async twitchSetPin(meta, messageId, minutes) {
+    const a = this.secrets.get('twitch');
+    if (!a?.token) throw new Error('Sign in first, in Settings.');
+    if (!meta?.roomId) throw new Error('Not connected to this channel yet.');
+    if (!/^[\w-]{8,64}$/.test(messageId || '')) throw new Error('That message cannot be pinned.');
+    if (minutes && !(Number.isInteger(minutes) && minutes >= 1 && minutes <= 30)) throw new Error('Choose how long to pin it.');
+    const q = new URLSearchParams({ broadcaster_id: meta.roomId, moderator_id: a.userId, message_id: messageId, ...(minutes ? { duration_seconds: minutes * 60 } : {}) });
+    const r = await this.authed('twitch', `${this.ep.twitchApi}/helix/chat/pins?${q}`, null, minutes === null ? 'DELETE' : 'PUT');
+    if (r.ok) return;
+    if (r.status === 401 || r.status === 403) throw new Error('Not allowed. You need to be a mod here, and the streamer has to let mods pin.');
+    if (r.status === 404) throw new Error(minutes === null ? 'That pin is already gone.' : 'That message is gone or too old to pin.');
+    if (r.status === 409) throw new Error('That message is already pinned.');
+    if (r.status === 429) throw new Error('Twitch says that was too soon. Wait a moment and try again.');
+    throw new Error(r.body.message || `error ${r.status}`);
+  }
+
   // action: 'delete' (needs messageId), 'timeout' (needs minutes), 'ban', 'unban'
   async moderate(p, meta, action, { userId, messageId, minutes }) {
     const a = this.secrets.get(p);

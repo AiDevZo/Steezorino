@@ -17,6 +17,26 @@ export class People {
     return data;
   }
 
+  // Is the signed-in user the streamer or a mod in this chat?
+  async canMod(c) {
+    const me = this.accounts.summary()[c.platform];
+    const owner = c.platform === 'twitch' ? c.meta?.roomId : c.meta?.userId;
+    if (!me?.name || !owner) return false;
+    if (me.userId === String(owner)) return true;
+    if (c.platform === 'twitch') return Boolean(c.canMod);
+    const key = `mod:${c.channel}:${me.name}`;
+    const old = this.known.get(key);
+    if (old && Date.now() - old.at < FRESH / 2) return old.data;
+    let data;
+    try {
+      const r = await this.fetch(`${this.ep.kickSite}/api/v2/channels/${encodeURIComponent(c.channel)}/users/${encodeURIComponent(me.name)}`, { headers: { accept: 'application/json' } });
+      if (!r.ok && r.status !== 404) return false;
+      data = r.ok && Boolean((await r.json()).is_moderator);
+    } catch { return false; }
+    this.known.set(key, { at: Date.now(), data });
+    return data;
+  }
+
   async twitch(id, signed) {
     if (!signed) return { needSignIn: true };
     if (!/^\d+$/.test(id || '')) return {};

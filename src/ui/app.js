@@ -299,6 +299,42 @@ document.addEventListener('pointerover', (e) => {
 document.addEventListener('pointerleave', hideTip);
 document.addEventListener('pointerdown', hideTip, true);
 
+// The pin button on the message under the pointer, for the streamer and mods.
+const asked = new Map(); // chat key -> { at, may }
+async function mayMod(m) {
+  if (!accounts[m.platform]?.name || !['twitch', 'kick'].includes(m.platform)) return false;
+  const k = `${m.key} ${accounts[m.platform].userId}`;
+  const old = asked.get(k);
+  if (old && Date.now() - old.at < 30_000) return old.may;
+  const may = await api.canMod(m.key).catch(() => false);
+  asked.set(k, { at: Date.now(), may });
+  return may;
+}
+let over = null; // the message the pointer is on
+const pinBtn = h('button', { class: 'pin-btn', title: 'Pin this message', 'aria-label': 'Pin this message', onclick: (e) => { e.stopPropagation(); pinMenu(e, over); } });
+document.addEventListener('pointerover', async (e) => {
+  if (e.target.closest?.('.menu')) return;
+  const el = e.target.closest?.('.log > .m');
+  if (el === over) return;
+  over = el || null;
+  pinBtn.remove();
+  const m = el?.msg;
+  if (!m || m.kind !== 'chat' || m.gone || !await mayMod(m) || over !== el || !el.isConnected) return;
+  if (!pinBtn.firstChild) pinBtn.append(lineIcon('pin'));
+  el.append(pinBtn);
+});
+function pinMenu(e, el) {
+  const m = el?.msg;
+  const view = views.find((v) => v.log?.el.contains(el));
+  if (!m || !view) return;
+  if (m.platform === 'kick') return showMenu(e, [['Open Kick chat to pin it there', () => api.open(`https://kick.com/popout/${m.channel}/chat`)]]);
+  const pin = async (minutes) => {
+    const r = await api.pin(m.key, m.id.slice(3), minutes);
+    if (!r.ok) view.say(`Twitch: ${r.error}`);
+  };
+  showMenu(e, [['Pin for 5 minutes', () => pin(5)], ['Pin for 20 minutes', () => pin(20)], ['Pin for 30 minutes', () => pin(30)], ['Pin until the stream ends', () => pin(0)]]);
+}
+
 // Each platform's own site icon. Falls back to letters if it cannot load.
 const noIcon = new Set();
 function platformMark(m, title = `${PLATFORMS[m.platform].name}: ${label(m)}`) {
@@ -664,10 +700,22 @@ class SplitView {
       el.pinId = id;
       el.msg = m;
       this.pinBox.append(el);
+      this.addUnpin(el, p);
       el.getBoundingClientRect(); // lets the closed state paint first, so it slides
       el.classList.add('open');
       if (pin.until) setTimeout(() => el.isConnected && this.drawPins(), Math.min(pin.until - Date.now() + 50, 2 ** 31 - 1));
     }
+  }
+  // Mods and the streamer can take a Twitch pin down from here.
+  async addUnpin(el, p) {
+    if (p.platform !== 'twitch' || !await mayMod(p)) return;
+    const say = h('span', { class: 'err', role: 'status' });
+    const b = h('button', { class: 'link', onclick: async () => {
+      b.disabled = true;
+      const r = await api.pin(p.key, p.pin.id, null);
+      if (!r.ok) { say.textContent = r.error; b.disabled = false; }
+    } }, 'Unpin');
+    $('.pin-top .grow', el)?.before(b, say);
   }
   dropPin(el) {
     if (el.leaving) return;
@@ -1231,6 +1279,7 @@ const LINES = {
   done: 'M3 8.500l3.200 3.200L13 4.800',
   show: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
   hide: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM2.5 13.5l11-11',
+  pin: 'M6 2h4l-.5 4.500L12 9H4l2.500-2.500zM8 9v5',
   reset: 'M13 8a5 5 0 1 1-1.500-3.600M13 2v3h-3',
 };
 function lineIcon(name) {

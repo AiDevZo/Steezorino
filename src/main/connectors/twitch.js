@@ -39,10 +39,11 @@ export class TwitchConnector extends Connector {
   // Twitch only shares pins with the streamer and mods, and only on request.
   watchPin() {
     let pause = 0;
-    const look = async () => {
-      if (Date.now() < pause) return;
+    const look = this.lookForPin = async (now) => {
+      if (!now && Date.now() < pause) return;
       const r = await this.ctx.twitchPin(this.meta.roomId);
-      if (r.status === 403) pause = Date.now() + 5 * 60_000;
+      if (r.status === 403) { pause = Date.now() + 5 * 60_000; this.canMod = false; }
+      if (r.ok) this.canMod = true;
       if (!r.ok) return;
       const p = r.pin;
       this.setPin(p && p.message ? {
@@ -53,7 +54,7 @@ export class TwitchConnector extends Connector {
       } : null);
     };
     clearInterval(this.pins);
-    this.pins = setInterval(look, this.ctx.pinEvery || 10_000);
+    this.pins = setInterval(() => look(), this.ctx.pinEvery || 10_000);
     look();
   }
 

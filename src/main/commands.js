@@ -100,6 +100,7 @@ export class Commands {
   async kick(x) {
     if (x.name === 'clear') return this.kickClear(x);
     if (!KICK.has(x.name)) {
+      if (x.name === 'pin' || x.name === 'unpin') throw Object.assign(new Error("Kick does not let other apps pin yet. You can do it in Kick's own chat."), { page: true });
       if (KICK_SITE.has(x.name)) throw Object.assign(new Error(`Kick only runs /${x.typed} in its own chat, not from other apps.`), { page: true });
       throw new Error(`There is no /${x.typed} command here. Type / to see the list.`);
     }
