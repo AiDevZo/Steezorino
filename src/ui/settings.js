@@ -167,6 +167,7 @@ const PAGES = {
         box('hideDeleted', 'Hide deleted messages'),
         pick('timeFormat', 'Message timestamp format', TIME_FORMATS, 'a = AM or PM, zzz = milliseconds'),
         box('events', 'Show subs, gifts, follows and raids'),
+        h('ul', { class: 'free colors' }, [['twitch-sub', 'Twitch subs'], ['kick', 'Kick subs, gifts and Kicks'], ['youtube', 'YouTube Super Chats and members'], ['tiktok', 'TikTok gifts'], ['news', 'Announcements, bots, raids and first messages'], ['streak', 'Watch streaks'], ['hl', 'Your highlights']].map(([c, t]) => h('li', {}, h('i', { class: `mark-${c}` }), t))),
         pick('maxLines', 'Limit message height', [[0, 'Never'], ...[2, 3, 4, 5].map((n) => [n, `${n} lines`])], 'Click a shortened message to see all of it.'),
         pick('deletedLimit', 'Limit length of deleted messages', [[0, 'No limit'], ...[50, 100, 200, 300, 400].map((n) => [n, `${n} characters`])]),
         h('hr'),

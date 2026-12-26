@@ -596,6 +596,19 @@ function drawBadge(b) {
   return img;
 }
 
+// Chat bots, by their badge or by name where a site has no badge for them.
+const BOTS = new Set(['nightbot', 'streamelements', 'streamlabs', 'moobot', 'fossabot', 'wizebot', 'botrix', 'botrixoficial', 'kickbot', 'sery_bot', 'soundalerts', 'streamlootsbot', 'pokemoncommunitygame', 'own3d', 'mixitupapp', 'coebot', 'phantombot', 'deepbot', 'stay_hydrated_bot', 'blerp', 'tangiabot', 'streamcaptainbot', 'frostytoolsdotcom', 'creatisbot', 'songlistbot', 'dixperbro', 'lolrankbot', 'thepositivebot', 'supibot', 'buttsbot', 'titlechange_bot', 'restreambot', 'streamerbot', 'streamer.bot']);
+const isBot = (u) => Boolean(u && ((u.badges || []).some((b) => b.type === 'bot') || BOTS.has(String(u.login || u.name || '').replace(/^@/, '').toLowerCase())));
+// The color of a message's mark beside the scrollbar, or none.
+function markOf(el) {
+  const is = (c) => el.classList.contains(c);
+  if (is('hl')) return 'hl';
+  if (is('first') || is('notice') || is('raid')) return 'news';
+  if (is('streak')) return 'streak';
+  if (is('follow') || !is('ev')) return '';
+  return ['kick', 'youtube', 'tiktok'].find((p) => is(`from-${p}`)) || 'twitch-sub';
+}
+
 let odd = false;
 function drawMessage(m, tools) {
   if (m.kind === 'system') return h('div', { class: 'm sys' }, m.text);
@@ -612,7 +625,7 @@ function drawMessage(m, tools) {
     if (m.user.login && m.user.login.toLowerCase() !== m.user.name.toLowerCase()) b.title = `@${m.user.login}`;
     return b;
   };
-  const el = h('div', { class: `m${odd ? ' odd' : ''}${m.hl ? ' hl' : ''}${m.gone ? ' gone' : ''}${m.history ? ' old' : ''}${m.first ? ' first' : ''}${m.kind === 'event' ? ` ev ${m.eventType}` : ''}` });
+  const el = h('div', { class: `m${odd ? ' odd' : ''}${m.hl ? ' hl' : ''}${m.gone ? ' gone' : ''}${m.history ? ' old' : ''}${m.first ? ' first' : ''}${m.kind === 'event' ? ` ev ${m.eventType} from-${m.platform}` : isBot(m.user) ? ' bot' : ''}` });
   el.msg = m;
   if (m.reply) {
     const to = h('span', { class: 'at' }, `@${m.reply.name}`);
@@ -765,7 +778,7 @@ class Log {
     const all = this.el.querySelectorAll('.m.hl, .m.first, .m.ev');
     const total = this.el.scrollHeight;
     if (!all.length || S().hideMarks) { if (this.marks.childElementCount) this.marks.replaceChildren(); return; }
-    this.marks.replaceChildren(...[...all].map((m) => { const i = h('i', { class: m.classList.contains('hl') ? 'hl' : m.classList.contains('first') || m.classList.contains('notice') ? 'first' : m.classList.contains('streak') || m.classList.contains('raid') ? 'raid' : m.classList.contains('kick') ? 'ev green' : 'ev' }); i.style.top = `${(m.offsetTop / total) * 100}%`; return i; }));
+    this.marks.replaceChildren(...[...all].filter(markOf).map((m) => { const i = h('i', { class: `mark-${markOf(m)}` }); i.style.top = `${(m.offsetTop / total) * 100}%`; return i; }));
   }
 
   // A burst of loading emotes needs one adjustment per frame, not one each.
@@ -1194,6 +1207,7 @@ class SplitView {
       class: 'head', draggable: !dock, ondragstart: (e) => dragSplit(e, s),
     }, s.title ? h('span', { class: 'title' }, s.title) : null, this.chips, h('span', { class: 'grow' }),
     this.modes = h('span', { class: 'modes' }),
+    this.pinBack = h('button', { class: 'icon small', hidden: true, title: 'Show the pinned message again', 'aria-label': 'Show the pinned message again', onclick: () => this.showPins() }, lineIcon('pin')),
     this.shield = h('button', { class: 'icon small', hidden: true, 'aria-pressed': false, title: 'Moderation mode', 'aria-label': 'Moderation mode', onclick: () => this.setModMode(!s.modMode) }, lineIcon('shield')),
     h('button', { class: 'icon small dots', title: 'Options for this split', 'aria-label': 'Options for this split', 'aria-haspopup': 'menu', onclick: (e) => { e.stopPropagation(); this.openMenu(e); } }, lineIcon('dots')),
     dock ? null : h('button', { class: 'icon small add', title: tipFor('newSplit', 'Add a split'), 'aria-label': 'Add a split', onclick: () => addSplit(s.id, 'right') }, '+'));
@@ -1279,6 +1293,7 @@ class SplitView {
       '-',
       mine && ['Popup', () => this.popOut(false), { key: 'popup' }],
       mine && ['Popup overlay', () => this.popOut(true), { key: 'overlay' }],
+      this.hiddenPins().length ? ['Show pinned message', () => this.showPins()] : null,
       ['Search', () => this.find(), { key: 'search' }],
       mine && ['Set filters', () => pickFilter(s)],
       '-',
@@ -1378,6 +1393,7 @@ class SplitView {
   // Pinned messages slide down when they appear and back up when they end.
   drawPins() {
     if (!this.pinBox) return;
+    this.pinBack.hidden = !this.hiddenPins().length;
     const want = new Map(this.s.sources.map(keyOf).filter((k) => !this.s.hidden.includes(k)).map((k) => pins.get(k))
       .filter((p) => p && !closedPins.has(`${p.key}:${p.pin.id}`) && (!p.pin.until || p.pin.until > Date.now())).map((p) => [`${p.key}:${p.pin.id}`, p]));
     for (const el of [...this.pinBox.children]) if (!want.has(el.pinId)) this.dropPin(el); else want.delete(el.pinId);
@@ -1388,7 +1404,7 @@ class SplitView {
       name.style.color = nameColor(pin.user);
       const el = h('div', { class: 'pin', role: 'note' }, h('div', { class: 'pin-in' }, h('div', { class: 'pin-body' },
         h('div', { class: 'pin-top' }, platformMark(m), h('span', {}, pin.by ? `Pinned by ${pin.by}` : 'Pinned message'), h('span', { class: 'grow' }),
-          h('button', { class: 'x', title: 'Hide this pin', 'aria-label': 'Hide this pin', onclick: () => { closedPins.add(id); this.drawPins(); } }, '×')),
+          h('button', { class: 'x', title: 'Hide this pin', 'aria-label': 'Hide this pin', onclick: () => { closedPins.add(id); for (const v of views) v.drawPins?.(); } }, '×')),
         h('div', { class: 'pin-text' }, badgesOf(pin.user), name, ': ', drawParts(pin.parts)))));
       el.pinId = id;
       el.msg = m;
@@ -1398,6 +1414,14 @@ class SplitView {
       el.classList.add('open');
       if (pin.until) setTimeout(() => el.isConnected && this.drawPins(), Math.min(pin.until - Date.now() + 50, 2 ** 31 - 1));
     }
+  }
+  // Pins that are still up on the site but were closed here.
+  hiddenPins() {
+    return this.s.sources.map((x) => pins.get(keyOf(x))).filter((p) => p && closedPins.has(`${p.key}:${p.pin.id}`) && (!p.pin.until || p.pin.until > Date.now()));
+  }
+  showPins() {
+    for (const p of this.hiddenPins()) closedPins.delete(`${p.key}:${p.pin.id}`);
+    for (const v of views) v.drawPins?.();
   }
   // Mods and the streamer can take a Twitch pin down from here.
   async addUnpin(el, p) {

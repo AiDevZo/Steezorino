@@ -56,7 +56,7 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 - ✍️ Sends to Twitch and Kick at the same time
 - 😀 Emote picker with 7TV, Twitch and Kick emotes and emojis. Point at any emote to see its name
 - 🎬 **Clip that** makes a clip on Twitch and gives you the link. On Kick it opens the stream so you can clip it there
-- 💜 Twitch subs show in purple, Kick subs in green, with colored marks beside the scrollbar
+- 💜 Subs and gifts in each site's color: Twitch purple, Kick green, YouTube orange, TikTok teal, with matching marks beside the scrollbar
 - 🪟 Tabs, splits in any direction, pop-out windows and a see-through overlay
 - ⌨️ The shortcuts and settings Chatterino users know, plus your own font, colors and hotkeys
 - 🔨 Mod tools: delete messages, time out and ban, with a click or by typing commands like `/timeout`

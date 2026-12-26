@@ -4,8 +4,8 @@ const STANDARD = {
   vip: 'b817aba4-fad8-49e2-b88a-7cc744dfa6ec', partner: 'd12a2e27-16f6-41d0-ab77-b780518f00a3',
   subscriber: '5d9f2208-5dd8-11e7-8513-2ff4adfae661', founder: '5d9f2208-5dd8-11e7-8513-2ff4adfae661',
 };
-const TITLE = { broadcaster: 'Streamer', moderator: 'Moderator', lead_moderator: 'Lead moderator', vip: 'VIP', partner: 'Verified', subscriber: 'Subscriber', founder: 'Founder', staff: 'Twitch staff' };
-const TYPE = { broadcaster: 'host', moderator: 'mod', lead_moderator: 'mod', vip: 'vip', partner: 'verified', subscriber: 'sub', founder: 'founder', staff: 'staff' };
+const TITLE = { broadcaster: 'Streamer', moderator: 'Moderator', lead_moderator: 'Lead moderator', vip: 'VIP', partner: 'Verified', subscriber: 'Subscriber', founder: 'Founder', staff: 'Twitch staff', 'bot-badge': 'Chat bot' };
+const TYPE = { broadcaster: 'host', moderator: 'mod', lead_moderator: 'mod', vip: 'vip', partner: 'verified', subscriber: 'sub', founder: 'founder', staff: 'staff', 'bot-badge': 'bot' };
 
 // Channel badges and every other Twitch badge need a signed-in account.
 export class Badges {

@@ -2,7 +2,7 @@
   --bg: #191919; --bar: #1b1b1f; --line: #2b2b31; --hover: #26262a; --field: #0e0e10; --alt: #1f1f21;
   --raised: #25252b; --edge: #45454e; --btn: #3a3a42; --head: #26262b; --head-on: #3c3c43; --thumb: #4a4a54;
   --text: #e9e9ec; --dim: #9a9aa5; --accent: #ffb224; --accent-2: #ffc252; --on-accent: #1a1200; --bad: #ff6b6b; --ok: #46c26a; --link: #7db7ff;
-  --hl: #4a1d22; --ev: #26221a; --gift: #1c2a1f; --first: #40370f; --shout: #54470f; --note: #123658; --sub: #5c3773; --sub-kick: #1c5214; --rule: #3c3c3c; --said: #8c7f7f; --said-sub: #a89ba6; --said-kick: #a3b39d;
+  --hl: #4a1d22; --ev: #26221a; --gift: #1c2a1f; --first: #40370f; --shout: #54470f; --note: #123658; --sub: #5c3773; --sub-kick: #1c5214; --rule: #3c3c3c; --said: #8c7f7f; --said-sub: #a89ba6; --said-kick: #a3b39d; --yt: #6e3510; --tt: #0c464d; --tt-soft: #0f2d31;
   --twitch: #b48cff; --kick: #53fc18; --youtube: #ff6257; --tiktok: #35e4e0;
   --chat: 16px; --font: "Arial", "Segoe UI", system-ui, sans-serif; --weight: 400; --emote: 1; --lines: 3; --last-line: 2px solid #7f2026; --overlay: .4;
   color-scheme: dark;
@@ -12,7 +12,7 @@
   --bg: #f4f4f6; --bar: #e8e8ec; --line: #d0d0d7; --hover: #e4e4ea; --field: #fff; --alt: #ebebef;
   --raised: #fff; --edge: #b9b9c3; --btn: #c4c4cd; --head: #dedee4; --head-on: #c9c9d2; --thumb: #a9a9b4;
   --text: #17171a; --dim: #5d5d68; --accent: #b36b00; --accent-2: #935700; --on-accent: #fff; --bad: #c4232c; --ok: #1f8a43; --link: #0b62c4;
-  --hl: #ffd6d9; --ev: #f6ecd2; --gift: #dcf2e1; --first: #fbf3c4; --shout: #f7e795; --note: #cfe3f7; --sub: #e3cdf3; --sub-kick: #c4efb5; --rule: #dcdce2; --said: #6b6262; --said-sub: #5f4f69; --said-kick: #3f5a37;
+  --hl: #ffd6d9; --ev: #f6ecd2; --gift: #dcf2e1; --first: #fbf3c4; --shout: #f7e795; --note: #cfe3f7; --sub: #e3cdf3; --sub-kick: #c4efb5; --rule: #dcdce2; --said: #6b6262; --said-sub: #5f4f69; --said-kick: #3f5a37; --yt: #ffd9b8; --tt: #bdeff2; --tt-soft: #e2f7f8;
   --twitch: #6b3fc4; --kick: #1f7a05; --youtube: #c22a20; --tiktok: #07787a;
   color-scheme: light;
 }
@@ -94,8 +94,9 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .logbox { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
 .log { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; padding: 4px 0; font-family: var(--font); font-size: var(--chat); font-weight: var(--weight); line-height: 1.45; overflow-anchor: none; }
 .marks { position: absolute; inset: 0 0 0 auto; width: 10px; pointer-events: none; }
-.marks i { position: absolute; right: 2px; width: 6px; height: 3px; background: #e6c200; }
-.marks .hl { background: #e5484d; } .marks .ev { background: #c466ff; } .marks .green { background: #53fc18; } .marks .raid { background: #0082ff; }
+.marks i { position: absolute; right: 2px; width: 6px; height: 3px; }
+.mark-hl { background: #ff3b45; } .mark-twitch-sub { background: #c466ff; } .mark-kick { background: #53fc18; } .mark-youtube { background: #ff7a00; } .mark-tiktok { background: #25f4ee; } .mark-news { background: #ffe000; } .mark-streak { background: #0082ff; }
+.colors { list-style: none; padding: 2px 0 6px; } .colors li { display: flex; align-items: center; gap: 9px; color: var(--dim); } .colors i { width: 12px; height: 6px; border-radius: 1px; }
 .no-marks .marks { display: none; }
 .log::-webkit-scrollbar { width: 10px; }
 .no-thumb .log::-webkit-scrollbar-thumb { background: transparent !important; }
@@ -121,15 +122,15 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .alt .m.odd { background: var(--alt); }
 .m:hover { background: var(--hover) !important; }
 .fade .m.old { opacity: .5; }
-.m.hl { background: var(--hl) !important; }
+.m.hl.hl { background: var(--hl) !important; }
 .m.gone { opacity: .45; }
 .hide-gone .m.gone { display: none; }
 .lines .m { border-bottom: 1px solid var(--rule); }
 .last-line .m.seen { border-bottom: var(--last-line); }
 .clip .m:not(.whole) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
 .m.first { background: var(--first) !important; }
-.m.ev.raid { background: var(--note) !important; }
-.m.ev.notice { background: var(--shout) !important; }
+.m.bot { background: var(--first) !important; }
+.m.ev.raid, .m.ev.notice { background: var(--shout) !important; }
 .m .time { color: var(--dim); font-size: .84em; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .no-time .time { display: none; }
 .m .tag { display: inline-block; width: 2.3em; font-size: .78em; font-weight: 700; }
@@ -164,7 +165,10 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .sub.soft .said, .sub.soft .time { color: var(--said-sub); }
 .sub.soft.kick .said, .sub.soft.kick .time { color: var(--said-kick); }
 .news { margin: 2px -10px -2px; padding: 2px 10px; border-top: 1px solid #ffffff14; }
-.m.ev.gift { background: var(--gift) !important; }
+.m.ev.from-kick:is(.gift, .sub) { background: var(--sub-kick) !important; }
+.m.ev.from-youtube { background: var(--yt) !important; }
+.m.ev.from-tiktok { background: var(--tt) !important; }
+.m.ev.from-tiktok.follow { background: var(--tt-soft) !important; }
 .evt { font-weight: 600; }
 .amt { font-weight: 700; color: var(--accent); margin-left: 6px; }
 .tiny { font-size: .78em; color: var(--accent); margin-right: 5px; }
