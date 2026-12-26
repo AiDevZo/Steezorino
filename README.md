@@ -11,7 +11,7 @@ Twitch, Kick, YouTube and TikTok, together. Free.
 
 [🍎 Download for Mac](../../releases/latest/download/Steezorino-Mac.dmg)
 
-<img src="build/screenshot.png" width="760" alt="Steezorino showing Twitch, Kick, YouTube and TikTok chat in one list">
+<img src="build/steezorino-chat.png" width="760" alt="Steezorino showing Twitch, Kick, YouTube and TikTok chat in one list">
 
 </div>
 
