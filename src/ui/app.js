@@ -87,7 +87,7 @@ const cleared = new Map();  // split id -> messages the user cleared there
 const drafts = new Map();   // split id -> text not sent yet
 const streamer = () => S().streamerMode === 'Enabled' || (S().streamerMode === 'Automatic' && streaming);
 
-const blankTab = (name) => ({ id: uid(), name, splits: [{ id: uid(), title: '', sources: [], hidden: [], noSend: [], size: 1 }] });
+const blankTab = (name) => ({ id: uid(), name, named: false, splits: [{ id: uid(), title: '', sources: [], hidden: [], noSend: [], size: 1 }] });
 const save = () => api.saveConfig(cfg);
 const tab = () => cfg.tabs.find((t) => t.id === cfg.active);
 const S = () => cfg.settings;
@@ -97,6 +97,9 @@ async function init() {
   const got = await api.init();
   accounts = got.accounts;
   cfg = got.config || { tabs: [blankTab('Tab 1')], settings: {} };
+  // Tabs from before 1.9 do not say who named them. Anything but the old
+  // automatic names was typed by hand, so it stays.
+  for (const t of cfg.tabs) t.named ??= !/^(Tab \d+|My stream|)$/.test(t.name || '');
   if (popup) own = [{ id: 'popup', name: got.tab.name || 'Chat', splits: got.tab.splits, layout: got.tab.layout }];
   if (popup) Object.assign(cfg, { tabs: own, active: 'popup' });
   cfg.settings = withDefaults(cfg.settings);
