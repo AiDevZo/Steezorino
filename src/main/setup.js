@@ -3,7 +3,8 @@
 // never stored or sent anywhere.
 const WANTED = {
   twitch: { id: /^[a-z0-9]{30}$/ },
-  kick: { id: /^[0-9A-HJKMNP-TV-Z]{26}$/, secret: /^[0-9a-f]{64}$/ },
+  // Kick does not publish the exact form of its codes, so these allow for some variety.
+  kick: { id: /^[0-9A-Za-z]{20,32}$/, secret: /^[\w-]{40,100}$/ },
 };
 const LIMIT = 15 * 60_000;
 

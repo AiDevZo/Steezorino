@@ -4,7 +4,7 @@ const on = (name) => (fn) => ipcRenderer.on(name, (_e, data) => fn(data));
 contextBridge.exposeInMainWorld('api', {
   init: call('init'), saveConfig: call('config:save'), normalize: call('normalize'), setSources: call('sources'),
   reconnect: call('reconnect'), kickCheck: call('kick-check'), open: call('open'), onTop: call('on-top'),
-  emoteNames: call('emote-names'), login: call('login'), eulerKey: call('euler-key'), setupWatch: call('setup-watch'), setupReset: call('setup-reset'), copy: call('copy'), person: call('person'), onSetupCode: on('setup-code'), loginCancel: call('login-cancel'),
+  emoteNames: call('emote-names'), login: call('login'), eulerKey: call('euler-key'), setupWatch: call('setup-watch'), setupReset: call('setup-reset'), setupPaste: call('setup-paste'), copy: call('copy'), person: call('person'), onSetupCode: on('setup-code'), loginCancel: call('login-cancel'),
   logout: call('logout'), send: call('send'), moderate: call('moderate'),
   onChat: on('chat'), onAccounts: on('accounts'), onTwitchCode: on('twitch-code'), onUpdateReady: on('update-ready'), installUpdate: call('update-install'),
 });

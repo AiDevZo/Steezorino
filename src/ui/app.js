@@ -812,20 +812,33 @@ const signedIn = (p, redraw) => h('div', { class: 'opt' }, h('b', { class: p }, 
   h('button', { class: 'alt-btn', onclick: async () => { await api.logout(p); accounts[p].name = null; redraw(); } }, 'Sign out'));
 
 // One-time setup per platform: what to type on their site, and what to copy back.
+// Each step is [what to do, text to copy (optional)], in the order of their form.
 const SETUP = {
   twitch: {
     url: 'https://dev.twitch.tv/console/apps/create',
-    intro: 'Twitch needs Crosschat registered once. It is free and takes about a minute. After that, signing in is one click.',
-    fields: () => [['Name', `Crosschat-${uid().slice(0, 5)}`], ['OAuth Redirect URL', 'http://localhost']],
-    choices: ['Category: Chat Bot', 'Client Type: Public'],
-    codes: { id: 'On the page Twitch shows next, open the app and copy its Client ID' },
+    intro: 'Twitch needs Crosschat registered once. It is free and takes about a minute. After that, signing in is one click. If Twitch asks, turn on two-factor sign-in first.',
+    steps: () => [
+      ['Name: paste this', `Crosschat-${uid().slice(0, 5)}`],
+      ['OAuth Redirect URLs: paste this', 'http://localhost'],
+      ['Category: choose Chat Bot'],
+      ['Client Type: choose Public'],
+      ['Click Create, then click Manage next to your new app'],
+    ],
+    codes: { id: 'Client ID' },
   },
   kick: {
     url: 'https://kick.com/settings/developer',
-    intro: 'Kick needs Crosschat registered once. It is free. Kick asks you to turn on two-factor sign-in first. After that, signing in is one click.',
-    fields: () => [['Name', 'Crosschat'], ['Redirect URL', accounts.kickRedirect]],
-    choices: ['Permissions: user information, sending chat, banning users, moderating chat messages'],
-    codes: { id: 'Copy the Client ID', secret: 'Copy the Client Secret' },
+    intro: 'Kick needs Crosschat registered once. It is free and takes about two minutes. After that, signing in is one click. If you cannot open the Developer page, turn on two-factor sign-in under Login & security first.',
+    steps: () => [
+      ['On the Developer page, click the green Create new button'],
+      ['Name: paste this', 'Crosschat'],
+      ['Description: paste this', 'My personal chat app'],
+      ['Redirect URL: paste this exactly', accounts.kickRedirect],
+      ['Enable webhooks: leave it off'],
+      ['Scopes: tick the ones for reading user information, sending chat messages, banning users and moderating chat messages. Leave the rest off'],
+      ['Click Create App. Kick then shows a page with your codes'],
+    ],
+    codes: { id: 'Client ID', secret: 'Client Secret' },
   },
 };
 const hasCode = (p, kind) => Boolean(kind === 'id' ? accounts[p].clientId : accounts[p].hasSecret);
@@ -865,7 +878,18 @@ function accountRow(p, redraw) {
     const c = SETUP[p];
     const copy = (value) => { const b = h('button', { class: 'alt-btn', onclick: async () => { await api.copy(value); b.textContent = 'Copied'; } }, 'Copy'); return b; };
     const wait = h('div');
-    const drawWait = () => wait.replaceChildren(...Object.entries(c.codes).map(([k, text]) => h('div', { class: `wait${hasCode(p, k) ? ' got' : ''}` }, `${hasCode(p, k) ? '✓' : '•'} ${text}`)));
+    const drawWait = () => {
+      const rows = Object.entries(c.codes).map(([k, text]) => {
+        if (hasCode(p, k)) return h('div', { class: 'wait got' }, `✓ ${text} received`);
+        const input = h('input', { type: k === 'secret' ? 'password' : 'text', placeholder: `or paste the ${text} here`, 'aria-label': text, spellcheck: false });
+        const err = h('div', { class: 'err' });
+        const use = async () => { if (input.value.trim() && !(await api.setupPaste(p, k, input.value))) err.textContent = `That does not look like a ${name} ${text}. Use the copy button beside it on the page.`; };
+        input.addEventListener('paste', () => setTimeout(use));
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') use(); });
+        return h('div', {}, h('div', { class: 'wait' }, `Copy the ${text}`), h('div', { class: 'line' }, input), err);
+      });
+      wait.replaceChildren(...rows);
+    };
     onSetup = (hit) => {
       if (hit.platform !== p) return;
       if (hit.kind === 'secret') accounts[p].hasSecret = true; else accounts[p].clientId = 'set';
@@ -876,12 +900,10 @@ function accountRow(p, redraw) {
     api.setupWatch(p);
     box.replaceChildren(h('div', { class: 'opt' }, h('b', { class: p }, name), 'One-time setup'),
       h('p', {}, c.intro),
-      h('div', { class: 'btns' }, h('button', { class: 'main', onclick: () => api.open(c.url) }, `1. Open ${name}`)),
-      h('p', {}, '2. Fill in the form with these:'),
-      ...c.fields().map(([k, v]) => h('div', { class: 'opt' }, h('span', {}, `${k}: `, h('code', {}, v)), copy(v))),
-      ...c.choices.map((t) => h('div', { class: 'opt' }, t)),
-      h('p', {}, '3. Copy these from the page. Crosschat picks them up by itself, so there is nothing to paste:'),
-      wait);
+      h('ol', { class: 'steps' },
+        h('li', {}, h('button', { class: 'main', onclick: () => api.open(c.url) }, `Open ${name}`)),
+        ...c.steps().map(([text, value]) => h('li', {}, text, value ? h('div', { class: 'opt' }, h('code', {}, value), copy(value)) : '')),
+        h('li', {}, 'Copy the codes below from that page. Crosschat notices each one as you copy it, then signs you in.', wait)));
   }
 
   if (isReady(p)) drawButton(false);

@@ -8,7 +8,7 @@ import { People } from './people.js';
 import { Badges } from './badges.js';
 import { Store } from './store.js';
 import { normalizeChannel } from './channels.js';
-import { SetupWatcher } from './setup.js';
+import { SetupWatcher, clipboardCode } from './setup.js';
 import { startUpdates, RELEASES } from './updates.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -71,12 +71,12 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
   // A copied secret stays in this process; the window only learns it arrived.
-  const watcher = new SetupWatcher(() => clipboard.readText(), (p, { kind, value }) => {
+  const gotCode = (p, { kind, value }) => {
     accounts.saveApp(p, kind === 'secret' ? { clientSecret: value } : { clientId: value });
-    if (kind === 'secret') clipboard.clear();
     send('setup-code', { platform: p, kind });
-  });
-  registerIpc(emotes, watcher, people);
+  };
+  const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
+  registerIpc(emotes, watcher, people, gotCode);
   createWindow();
   updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onReady: (v) => { updateReady = v; send('update-ready', v); } });
 });
@@ -101,7 +101,7 @@ function openUrl(url) {
   try { if (['https:', 'http:'].includes(new URL(url).protocol)) shell.openExternal(url); } catch {}
 }
 
-function registerIpc(emotes, watcher, people) {
+function registerIpc(emotes, watcher, people, gotCode) {
   const handle = (name, fn) => ipcMain.handle(name, (e, ...args) => {
     if (e.senderFrame !== win?.webContents.mainFrame) throw new Error('blocked');
     return fn(...args);
@@ -123,6 +123,7 @@ function registerIpc(emotes, watcher, people) {
   handle('on-top', (v) => win.setAlwaysOnTop(Boolean(v)));
   handle('euler-key', (v) => { secrets.set('euler', String(v || '').trim()); hub.reconnectPlatform('tiktok'); });
   handle('setup-watch', (p) => (p ? watcher.start(p) : watcher.stop()));
+  handle('setup-paste', (p, kind, v) => { const hit = clipboardCode(p, v); if (hit?.kind !== kind) return false; gotCode(p, hit); return true; });
   handle('setup-reset', (p) => accounts.saveApp(p, { clientId: '', clientSecret: '' }));
   handle('person', (key, who) => { const c = hub.get(key); return c ? people.get(c.platform, c.channel, who || {}) : {}; });
   handle('copy', (v) => clipboard.writeText(String(v).slice(0, 300)));

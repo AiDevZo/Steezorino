@@ -58,6 +58,9 @@ test('setup only picks up exact codes', async () => {
   assert.equal(clipboardCode('twitch', 'my password is hunter2'), null);
   assert.equal(clipboardCode('kick', '0144Y845NBDSST5H2G1DVY2T25').kind, 'id');
   assert.equal(clipboardCode('kick', 'a'.repeat(64)).kind, 'secret');
+  assert.equal(clipboardCode('kick', 'dD0vE4xQNtNubyDwk45UXNFhftyrIrTWpqpAw_ZL71L--A0W').kind, 'secret');
+  assert.equal(clipboardCode('kick', 'http://localhost:37145/callback'), null);
+  assert.equal(clipboardCode('kick', 'My personal chat app'), null);
   assert.equal(clipboardCode('youtube', 'a'.repeat(64)), null);
 });
 

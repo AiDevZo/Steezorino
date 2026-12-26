@@ -1,7 +1,7 @@
 {
   "name": "crosschat",
   "productName": "Crosschat",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Twitch, Kick, YouTube and TikTok live chat in one window",
   "author": "AiDevZo",
   "private": true,
