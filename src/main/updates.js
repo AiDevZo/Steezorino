@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import updater from 'electron-updater';
 
-export const RELEASES = 'https://github.com/AiDevZo/crosschat/releases/latest';
+export const RELEASES = 'https://github.com/AiDevZo/Steezorino/releases/latest';
 const SIX_HOURS = 6 * 60 * 60_000;
 
 // Looks for a newer release at start and every six hours, downloads it in the
@@ -47,7 +47,7 @@ export function startUpdates({ feed, fetch, version, onReady, onProgress = () =>
 function watchOnMac(fetch, version, onReady) {
   const check = async () => {
     try {
-      const r = await fetch('https://api.github.com/repos/AiDevZo/crosschat/releases/latest');
+      const r = await fetch('https://api.github.com/repos/AiDevZo/Steezorino/releases/latest');
       if (!r.ok) return { state: 'failed' };
       const latest = (await r.json()).tag_name?.replace(/^v/, '');
       if (!latest || !isNewer(latest, version)) return { state: 'current' };
