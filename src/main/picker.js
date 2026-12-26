@@ -1,10 +1,13 @@
+import { normalizeChannel } from './channels.js';
+
 const FRESH = 10 * 60_000;
 const soon = (p, ms) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
 
 // Everything the emote tray can offer for one open chat, in groups:
 // { site, title, note?, items: [{ n: name, u: picture, id?: Kick's number, lock? }] }
 export class Picker {
-  constructor({ fetch, endpoints, accounts, emotes, browserJson }) { Object.assign(this, { fetch, ep: endpoints, accounts, emotes, browserJson, known: new Map() }); }
+  // open(): Kick channels in the user's tabs. added(): ones they added for their emotes.
+  constructor({ fetch, endpoints, accounts, emotes, browserJson, open = () => [], added = () => [] }) { Object.assign(this, { fetch, ep: endpoints, accounts, emotes, browserJson, open, added, known: new Map() }); }
 
   async list(c) {
     if (c.platform !== 'twitch' && c.platform !== 'kick') return [];
@@ -13,7 +16,7 @@ export class Picker {
     // The third-party sites usually finished long ago. A slow one does not hold up the tray.
     await soon(Promise.all([this.emotes.loadGlobals(), c.platform === 'twitch' ? this.emotes.loadTwitch(room) : this.emotes.loadKick(room)]), 5000);
     const own = await (c.platform === 'twitch' ? this.twitch(c, room) : this.kick(c, room)).catch(() => [{ site: c.platform, title: c.channel, items: [], note: 'failed' }]);
-    return [...this.emotes.groups(c.platform, room, c.channel), ...own].filter((g) => g.items.length || g.note);
+    return [...this.emotes.groups(c.platform, room, c.channel), ...own].filter((g) => g.items.length || g.note || g.hint);
   }
 
   // Remembers good answers only, so a failed one is asked again next time.
@@ -22,7 +25,7 @@ export class Picker {
     if (old && Date.now() - old.at < FRESH) return old.data;
     const data = await fn();
     this.known.set(key, { at: Date.now(), data });
-    if (this.known.size > 60) this.known.delete(this.known.keys().next().value);
+    if (this.known.size > 200) this.known.delete(this.known.keys().next().value);
     return data;
   }
 
@@ -68,32 +71,76 @@ export class Picker {
     });
   }
 
+  // This chat's emotes, then the ones the user may bring along: Kick lets sub
+  // emotes be used in every chat, and other channel emotes only in their own.
   async kick(c, room) {
     const me = this.accounts.summary().kick;
-    return this.remember(`kick:${me.userId}:${c.channel}`, async () => {
-      const url = `${this.ep.kickSite}/emotes/${encodeURIComponent(c.channel)}`;
+    const [here, ...common] = await this.kickSets(c.channel);
+    const mine = me.userId === String(room);
+    const sub = mine || !here.emotes.some((e) => e.subs) || (me.name && await this.kickSub(c.channel, me.name));
+    const out = [{ site: 'kick', title: mine ? `${c.channel} (your channel)` : c.channel, items: here.emotes.map((e) => item(e, e.subs && !sub)) }];
+    if (me.name) {
+      const own = normalizeChannel('kick', me.name);
+      const added = this.added();
+      const others = [...new Set([own, ...added, ...this.open()])].filter((x) => x && x !== c.channel);
+      const more = await Promise.all(others.map((x) => this.kickOther(x, me, added.includes(x)).catch(() => null)));
+      out.push(...more.filter(Boolean));
+    }
+    return [...out, ...common.map((s) => ({ site: 'kick', title: s.name === 'Global' ? 'Kick global' : s.name || 'Kick', items: s.emotes.map((e) => item(e)) }))];
+  }
+
+  async kickOther(channel, me, added) {
+    const [set] = await this.kickSets(channel);
+    const own = set.userId === me.userId;
+    const subs = set.emotes.filter((e) => e.subs);
+    const rest = set.emotes.length - subs.length;
+    if (!own && !(subs.length && await this.kickSub(channel, me.name))) return added ? { site: 'kick', title: channel, items: [], added: channel, hint: 'You are not subscribed here right now, so these cannot be used.' } : null;
+    if (!subs.length && !own) return null;
+    return {
+      site: 'kick', title: own ? `${channel} (your channel)` : channel, items: subs.map((e) => item(e)), ...(added ? { added: channel } : {}),
+      ...(own && rest ? { hint: `${subs.length ? 'These are your sub emotes. Your' : 'Your'} ${rest} other emotes only work in your own chat. That is Kick's rule.` } : {}),
+    };
+  }
+
+  // For the "add a channel" box: is there such a channel, and is the user subbed?
+  async kickCheck(channel) {
+    const me = this.accounts.summary().kick;
+    if (!me.name) return { ok: false, error: 'Sign in to Kick first, in Settings.' };
+    let set;
+    try { [set] = await this.kickSets(channel); } catch { return { ok: false, error: `Could not find "${channel}" on Kick.` }; }
+    if (set.userId !== me.userId && !await this.kickSub(channel, me.name, true)) return { ok: false, error: `Kick says you are not subscribed to ${channel}.` };
+    if (!set.emotes.some((e) => e.subs)) return { ok: false, error: `${channel} has no sub emotes.` };
+    return { ok: true };
+  }
+
+  kickSets(channel) {
+    return this.remember(`kick:${channel}`, async () => {
+      const url = `${this.ep.kickSite}/emotes/${encodeURIComponent(channel)}`;
       const res = await this.fetch(url, { headers: { accept: 'application/json' } }).catch(() => null);
+      if (res?.status === 404) throw new Error('no channel');
       let sets = res?.ok ? await res.json().catch(() => null) : null;
       if (!Array.isArray(sets)) sets = await this.browserJson(url, false);
       if (!Array.isArray(sets)) throw new Error('no list');
-      const locked = sets.some((s) => s.slug && s.emotes?.some((e) => e.subscribers_only));
-      const sub = !locked || (me.name && (me.userId === String(room) || await this.kickSub(c.channel, me.name)));
-      return sets.map((s) => ({
-        site: 'kick', title: s.slug ? c.channel : s.name === 'Global' ? 'Kick global' : s.name || 'Kick',
-        items: (s.emotes || []).filter((e) => /^\d+$/.test(e.id) && /^\S+$/.test(e.name || '')).map((e) => ({
-          n: e.name, u: `https://files.kick.com/emotes/${e.id}/fullsize`, id: String(e.id), ...(e.subscribers_only && !sub ? { lock: true } : {}),
-        })),
-      }));
+      const tidy = (s) => ({ name: s.name, userId: String(s.user_id ?? ''), emotes: (s.emotes || []).filter((e) => /^\d+$/.test(e.id) && /^\S+$/.test(e.name || '')).map((e) => ({ id: String(e.id), name: e.name, subs: Boolean(e.subscribers_only) })) });
+      const here = sets.find((s) => s.slug);
+      return [here ? tidy(here) : { userId: '', emotes: [] }, ...sets.filter((s) => !s.slug).map(tidy)];
     });
   }
 
-  async kickSub(channel, name) {
+  async kickSub(channel, name, fresh = false) {
+    const key = `kicksub:${channel}:${name}`;
+    if (fresh) this.known.delete(key);
     try {
-      const r = await this.fetch(`${this.ep.kickSite}/api/v2/channels/${encodeURIComponent(channel)}/users/${encodeURIComponent(name)}`, { headers: { accept: 'application/json' } });
-      return r.ok && (await r.json()).subscribed_for > 0;
+      return await this.remember(key, async () => {
+        const r = await this.fetch(`${this.ep.kickSite}/api/v2/channels/${encodeURIComponent(channel)}/users/${encodeURIComponent(name)}`, { headers: { accept: 'application/json' } });
+        if (!r.ok && r.status !== 404) throw new Error('no answer');
+        return r.ok && (await r.json()).subscribed_for > 0;
+      });
     } catch { return false; }
   }
 }
+
+const item = (e, lock) => ({ n: e.name, u: `https://files.kick.com/emotes/${e.id}/fullsize`, id: e.id, ...(lock ? { lock: true } : {}) });
 
 // Kick wants its own emotes as tags. Only names picked from the tray are
 // changed, so an ordinary word that happens to match stays a word.

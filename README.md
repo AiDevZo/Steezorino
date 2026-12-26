@@ -57,6 +57,8 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 
 **How do I get the newest version?** On Windows it updates by itself. You can also open **Settings** and click **Check for updates**. On a Mac, the same button takes you to the download.
 
+**Will it run on my computer?** You need Windows 10 or newer, or a recent Mac. It uses about 300 MB of memory, like a few browser tabs, and very little of your processor. On an older computer, turn on **Light mode** in Settings.
+
 **Something is broken?** [Tell us here](../../issues/new) and say what you were doing when it happened.
 
 <details>

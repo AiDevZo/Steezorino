@@ -10,6 +10,9 @@ const PLATFORMS = {
 };
 const KEEP = 600; // messages kept per channel
 const LIVE = 200; // messages drawn while following; older ones are drawn on scrolling up
+const keep = () => (S().light ? 250 : KEEP);
+const live = () => (S().light ? 80 : LIVE);
+const moving = () => S().moving && !S().light;
 
 const $ = (s, el = document) => el.querySelector(s);
 function h(tag, props = {}, ...kids) {
@@ -30,7 +33,7 @@ const keyOf = (s) => `${s.platform}:${s.channel}`;
 
 /* ---------- state ---------- */
 const defaults = {
-  fontSize: 14, timestamps: true, alternate: true, events: true, sound: false, onTop: false, tray: false, moving: true, autofix: false, spelling: true,
+  fontSize: 14, timestamps: true, alternate: true, events: true, sound: false, onTop: false, tray: false, moving: true, light: false, autofix: false, spelling: true,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 let cfg;
@@ -73,7 +76,7 @@ async function init() {
 
 // In OBS: takes over changes made in the Steezorino window. What is hidden, where
 // messages go, the open tab and the text size stay as they are in the dock.
-const shape = (c) => JSON.stringify([c.settings.moving, c.tabs.map((t) => [t.id, t.name, t.splits.map((s) => [s.id, s.title, s.sources])]), c.settings.events, c.settings.ignoreUsers, c.settings.ignoreWords]);
+const shape = (c) => JSON.stringify([c.settings.moving, c.settings.light, c.tabs.map((t) => [t.id, t.name, t.splits.map((s) => [s.id, s.title, s.sources])]), c.settings.events, c.settings.ignoreUsers, c.settings.ignoreWords]);
 function follow(next) {
   const before = shape(cfg);
   const mine = new Map(cfg.tabs.flatMap((t) => t.splits).map((s) => [s.id, s]));
@@ -92,6 +95,7 @@ function applySettings() {
   document.documentElement.style.setProperty('--chat', `${S().fontSize}px`);
   $('#splits').classList.toggle('no-time', !S().timestamps);
   $('#splits').classList.toggle('alt', S().alternate);
+  document.body.classList.toggle('light-mode', S().light);
   $('#pin').setAttribute('aria-pressed', S().onTop);
   api.onTop(S().onTop);
   api.tray?.(S().tray);
@@ -157,7 +161,7 @@ function onBatch(batch) {
       const list = history.get(data.key) || [];
       if (!history.has(data.key)) history.set(data.key, list);
       list.push(data);
-      if (list.length > KEEP * 1.2) list.splice(0, list.length - KEEP);
+      if (list.length > keep() * 1.2) list.splice(0, list.length - keep());
       if (data.hl) { mentions.push(data); mentions = mentions.slice(-KEEP); }
       if (data.hl && !data.history && !data.replay) ping();
       fresh.push(data);
@@ -227,7 +231,7 @@ function drawParts(parts) {
   for (const p of parts) {
     if (p.t === 'emote') {
       const full = p.url || '';
-      const src = S().moving ? full : still(full);
+      const src = moving() ? full : still(full);
       const img = h('img', { class: `emo${p.over ? ' over' : ''}`, alt: p.name, title: p.name, loading: 'lazy', decoding: 'async', src });
       // Emotes that never move may have no still version.
       img.addEventListener('error', () => { if (img.src !== full && src !== full) img.src = full; else img.replaceWith(p.name); });
@@ -369,7 +373,7 @@ class Log {
   settle() { this.follow = true; this.waiting = 0; this.more.hidden = true; }
   stick() { this.el.scrollTop = this.el.scrollHeight; this.lastTop = this.el.scrollTop; }
   bottom() { this.settle(); this.trim(); this.stick(); }
-  trim(limit = LIVE) {
+  trim(limit = live()) {
     const extra = this.el.childElementCount - limit;
     if (extra <= 0) return;
     const cut = document.createRange();
@@ -380,14 +384,14 @@ class Log {
   append(list) {
     if (!list.length) return;
     // More than fits would be drawn only to be removed again.
-    this.el.append(...(this.follow ? list.slice(-LIVE) : list).map(drawMessage));
+    this.el.append(...(this.follow ? list.slice(-live()) : list).map(drawMessage));
     if (this.follow) { this.trim(); this.stick(); return; }
     this.trim(KEEP * 4);
     this.waiting += list.length;
     this.more.textContent = `${this.waiting} new message${this.waiting === 1 ? '' : 's'}`;
     this.more.hidden = false;
   }
-  reset(list) { this.el.replaceChildren(...list.slice(-LIVE).map(drawMessage)); this.settle(); this.stick(); }
+  reset(list) { this.el.replaceChildren(...list.slice(-live()).map(drawMessage)); this.settle(); this.stick(); }
   gone(hit) { for (const el of this.el.children) if (el.msg && hit(el.msg)) el.classList.add('gone'); }
 }
 
@@ -878,10 +882,30 @@ class Tray {
       groups = this.groups.map((g) => ({ ...g, title: `${SITES[g.site]}: ${g.title}`, note: null, items: g.items.filter((e) => e.n.toLowerCase().includes(q)) })).filter((g) => g.items.length);
       for (const g of groups) g.items.sort((a, b) => b.n.toLowerCase().startsWith(q) - a.n.toLowerCase().startsWith(q));
     } else groups = on === 'recent' ? [{ title: 'Recently used', items: recent }] : this.groups.filter((g) => g.site === on);
-    this.list.replaceChildren(...this.notes(q, on, groups));
-    this.queue = groups.flatMap((g) => (g.items.length ? [{ title: g.title }, ...g.items] : []));
+    this.list.replaceChildren(...this.notes(q, on, groups), !q && on === 'kick' && !dock && accounts.kick.name && has('kick') ? this.addSub() : '');
+    this.queue = groups.flatMap((g) => (g.items.length || g.hint ? [{ title: g.title, hint: q ? null : g.hint, added: g.added }, ...g.items] : []));
     this.grid = null;
     this.more();
+  }
+
+  // Kick does not tell apps which channels someone is subbed to, so the user
+  // names them once.
+  addSub() {
+    const name = h('input', { type: 'text', placeholder: 'Channel you are subbed to', 'aria-label': 'Kick channel you are subscribed to', spellcheck: false });
+    const btn = h('button', { class: 'alt-btn' }, 'Add');
+    const say = h('div', { class: 'err', role: 'status' });
+    return h('form', { class: 'tray-add', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!name.value.trim() || btn.disabled) return;
+      btn.disabled = true;
+      say.textContent = '';
+      const r = await api.kickSub(name.value).catch(() => ({ ok: false, error: 'Could not check right now. Try again.' }));
+      btn.disabled = false;
+      if (!r.ok) { say.textContent = r.error; return; }
+      cfg.kickSubs = [...new Set([...(cfg.kickSubs || []), r.channel])];
+      await save();
+      this.load();
+    } }, h('div', { class: 'line' }, name, btn), say);
   }
 
   notes(q, on, groups) {
@@ -906,9 +930,9 @@ class Tray {
   more() {
     while (this.queue?.length && this.list.scrollTop + this.list.clientHeight * 2 > this.list.scrollHeight - 200) {
       for (const x of this.queue.splice(0, 60)) {
-        if (x.title) { this.grid = h('div', { class: 'tray-grid' }); this.list.append(h('h4', {}, x.title), this.grid); continue; }
+        if (x.title) { this.grid = h('div', { class: 'tray-grid' }); this.list.append(h('h4', {}, x.title, x.added && !dock ? h('button', { class: 'link', onclick: () => { cfg.kickSubs = cfg.kickSubs.filter((c) => c !== x.added); save(); this.load(); } }, 'Remove') : null), x.hint ? h('div', { class: 'tray-note' }, x.hint) : '', this.grid); continue; }
         const full = x.u;
-        const img = h('img', { alt: x.n, loading: 'lazy', decoding: 'async', draggable: false, src: S().moving ? full : still(full) });
+        const img = h('img', { alt: x.n, loading: 'lazy', decoding: 'async', draggable: false, src: moving() ? full : still(full) });
         img.addEventListener('error', () => { if (img.src !== full) img.src = full; else img.replaceWith(h('span', { class: 'pick-name' }, x.n)); }, { once: false });
         this.grid.append(h('button', { class: `pick${x.lock ? ' lock' : ''}`, disabled: x.lock, title: x.lock ? `${x.n}\nSubscribers only` : x.n, 'aria-label': x.n,
           onclick: () => this.v.insert(x) }, img));
@@ -1037,6 +1061,8 @@ function openSettings() {
     check('alternate', 'Shade every other message'),
     check('events', 'Show subs, gifts, follows and raids', true),
     check('moving', 'Moving emotes. Turn this off to ease the load on your PC while you play', true),
+    h('h3', {}, 'Slower computers'),
+    check('light', 'Light mode. Uses still emotes and keeps fewer old messages, so everything runs easier', true),
     mac ? null : [h('h3', {}, 'When I close the window'),
       check('tray', 'Keep Steezorino running in the system tray (the small icons by the clock)'),
       h('p', {}, 'Your chats and the OBS dock keep going. Click the icon to bring the window back, or right-click it to quit.')],
@@ -1403,6 +1429,9 @@ function place(c, x, y) {
 }
 function closeCard(c) { cards.delete(c); c.remove(); }
 function hideCard() { const c = $('#card'); if (c) closeCard(c); }
+
+// Asked while the window sits in the tray: is there nothing here to lose?
+window.canRest = () => !S().sound && !$('#dlg').open && !cards.size && ![...document.querySelectorAll('.send input')].some((x) => x.value.trim());
 
 /* ---------- shortcuts ---------- */
 window.addEventListener('blur', hideMenu);

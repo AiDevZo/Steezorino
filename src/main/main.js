@@ -45,10 +45,12 @@ let updateReady = null;
 let dock;
 let tray = null;
 let quitting = false;
+let resting = false; // in the tray with its window put away
+let restTimer;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', showWindow);
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { if (!resting) app.quit(); });
 
 // One bad message or a failed request must not take the app down. Problems are
 // noted in errors.log on this computer and nowhere else.
@@ -87,7 +89,11 @@ app.whenReady().then(() => {
   accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); } });
   const badges = new Badges({ accounts, endpoints });
   const people = new People({ fetch, endpoints, accounts });
-  const picker = new Picker({ fetch, endpoints, accounts, emotes, browserJson });
+  const picker = new Picker({
+    fetch, endpoints, accounts, emotes, browserJson,
+    open: () => [...hub.live.values()].filter((c) => c.platform === 'kick').map((c) => c.channel),
+    added: () => (config.get('ui')?.kickSubs || []).filter((x) => typeof x === 'string').slice(0, 30),
+  });
   hub = new Hub({
     fetch, emotes, badges, endpoints, cache, browserJson, pinEvery: dev?.pinEvery, twitchPin: (id) => accounts.twitchPin(id),
     WebSocket: globalThis.WebSocket,
@@ -135,11 +141,14 @@ function createWindow() {
     if (quitting || !tray) return;
     e.preventDefault();
     win.hide();
+    clearTimeout(restTimer);
+    restTimer = setTimeout(rest, dev?.restAfter ?? 60_000);
   });
+  win.on('show', () => clearTimeout(restTimer));
   win.on('query-session-end', () => { quitting = true; }); // Windows is shutting down
   recover();
   win.webContents.on('context-menu', (_e, p) => textMenu(p));
-  const save = () => { if (!win.isMinimized() && !win.isMaximized()) config.set('bounds', win.getBounds()); };
+  const save = () => { if (win && !win.isMinimized() && !win.isMaximized()) config.set('bounds', win.getBounds()); };
   win.on('resized', save);
   win.on('moved', save);
   win.webContents.setWindowOpenHandler(({ url }) => { openUrl(url); return { action: 'deny' }; });
@@ -155,12 +164,12 @@ function recover() {
   let frozen;
   win.webContents.on('render-process-gone', (_e, d) => {
     clearTimeout(frozen);
-    if (quitting || d.reason === 'clean-exit') return;
+    if (quitting || resting || d.reason === 'clean-exit') return;
     note('window', `${d.reason} (${d.exitCode})`);
     crashes = [...crashes.filter((t) => Date.now() - t < 60_000), Date.now()];
-    setTimeout(() => { if (!win.isDestroyed()) win.loadFile(UI); }, crashes.length > 3 ? 15_000 : 300);
+    setTimeout(() => { if (win && !win.isDestroyed()) win.loadFile(UI); }, crashes.length > 3 ? 15_000 : 300);
   });
-  win.on('unresponsive', () => { clearTimeout(frozen); frozen = setTimeout(() => { note('window', 'stopped responding'); if (!win.isDestroyed()) win.webContents.forcefullyCrashRenderer(); }, 12_000); });
+  win.on('unresponsive', () => { clearTimeout(frozen); frozen = setTimeout(() => { note('window', 'stopped responding'); if (win && !win.isDestroyed()) win.webContents.forcefullyCrashRenderer(); }, 12_000); });
   win.on('responsive', () => clearTimeout(frozen));
 }
 
@@ -179,8 +188,22 @@ function textMenu(p) {
   if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
 }
 
+// A window left in the tray still takes memory, so after a minute it is put
+// away. Chats stay connected, and the window comes back with recent messages.
+async function rest() {
+  const w = win;
+  if (!tray || !w || w.isDestroyed() || w.isVisible()) return;
+  const free = await w.webContents.executeJavaScript('window.canRest?.() ?? false').catch(() => false);
+  if (!tray || w !== win || w.isDestroyed() || w.isVisible()) return;
+  if (!free) { restTimer = setTimeout(rest, 60_000); return; }
+  resting = true;
+  win = null;
+  w.destroy();
+}
+
 function showWindow() {
-  if (!win || win.isDestroyed()) return;
+  if (!app.isReady()) return;
+  if (!win || win.isDestroyed()) { if (resting) { createWindow(); resting = false; } return; }
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -248,6 +271,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
   handle('setup-reset', (p) => accounts.saveApp(p, { clientId: '', clientSecret: '' }));
   handle('person', (key, who) => { const c = hub.get(key); return c ? people.get(c.platform, c.channel, who || {}) : {}; });
   handle('copy', (v) => clipboard.writeText(String(v).slice(0, 300)));
+  handle('kick-sub', async (name) => { const channel = normalizeChannel('kick', name); return channel ? { channel, ...await picker.kickCheck(channel) } : { ok: false, error: 'That is not a Kick channel name.' }; });
   handle('emote-list', (key) => { const c = hub.get(key); return c ? picker.list(c) : []; });
   handle('emote-names', (key) => {
     const c = hub.get(key);
