@@ -9,7 +9,7 @@ Twitch, Kick, YouTube and TikTok, together. Free.
 
 ## [⬇️ Download for Windows](../../releases/latest/download/Steezorino-Windows.exe)
 
-[🍎 Download for Mac](../../releases/latest/download/Steezorino-Mac.dmg)
+[🍎 Download for Mac](../../releases/download/v1.6.0/Steezorino-Mac.dmg)
 
 <img src="build/steezorino-chat.png" width="760" alt="Steezorino showing Twitch, Kick, YouTube and TikTok chat in one list">
 
