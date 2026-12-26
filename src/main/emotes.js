@@ -74,6 +74,15 @@ export class Emotes {
       || (platform === 'twitch' ? this.twitchGlobal.get(word) : undefined);
   }
 
+  // Where one of these emotes comes from. A word can be on more than one site,
+  // so the picture decides.
+  about(platform, room, name, url) {
+    const at = (map) => { const e = map?.get(name); return e?.url === url ? e : null; };
+    const here = at(this.rooms.get(`${platform}:${room}`));
+    const e = here || at(this.global) || at(this.twitchGlobal);
+    return e && { site: e.site, here: Boolean(here), by: e.by };
+  }
+
   // The same emotes sorted by the site they come from, for the emote tray.
   groups(platform, room, channel) {
     const out = [];
@@ -103,7 +112,7 @@ export class Emotes {
       for (const w of p.v.split(/(\s+)/)) {
         if (!w) continue;
         const e = this.find(platform, room, w);
-        if (e) out.push({ t: 'emote', name: w, ...e }); else text(w);
+        if (e) out.push({ t: 'emote', name: w, site: e.site, url: e.url, ...(e.over ? { over: true } : {}) }); else text(w);
       }
     }
     return out;
@@ -113,18 +122,18 @@ export class Emotes {
 function add7tv(map, list) {
   for (const e of list || []) {
     const host = e.data?.host?.url;
-    if (host) map.set(e.name, { site: '7tv', url: `https:${host}/2x.webp`, over: Boolean((e.flags & 1) || (e.data.flags & 256)) });
+    if (host) map.set(e.name, { site: '7tv', url: `https:${host}/2x.webp`, over: Boolean((e.flags & 1) || (e.data.flags & 256)), by: e.data.owner?.display_name });
   }
 }
 function addBttv(map, list) {
-  for (const e of list || []) map.set(e.code, { site: 'bttv', url: `https://cdn.betterttv.net/emote/${e.id}/2x` });
+  for (const e of Array.isArray(list) ? list : []) map.set(e.code, { site: 'bttv', url: `https://cdn.betterttv.net/emote/${e.id}/2x`, by: e.user?.displayName });
 }
 function addFfz(map, data, only) {
   for (const [id, set] of Object.entries(data?.sets || {})) {
     if (only && !only.includes(Number(id))) continue;
     for (const e of set.emoticons || []) {
       const u = e.urls?.['2'] || e.urls?.['1'];
-      if (u) map.set(e.name, { site: 'ffz', url: u.startsWith('//') ? `https:${u}` : u });
+      if (u) map.set(e.name, { site: 'ffz', url: u.startsWith('//') ? `https:${u}` : u, by: e.owner?.display_name });
     }
   }
 }

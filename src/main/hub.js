@@ -59,6 +59,16 @@ export class Hub {
 
   statuses() { return [...this.live.values()].map((c) => c.last).filter(Boolean); }
   get(key) { return this.live.get(key); }
+  // A chat's latest messages that are still up, oldest first.
+  messages(key) {
+    let list = [];
+    for (const { type, data: d } of this.recent) {
+      if (d.key !== key) continue;
+      if (type === 'message') list.push(d);
+      else list = list.filter((m) => (d.id ? m.id !== d.id : d.userId ? m.user?.id !== d.userId : false));
+    }
+    return list;
+  }
   reconnect(key) { this.live.get(key)?.reconnectNow(); }
   refreshBadges() { for (const c of this.live.values()) if (c.platform === 'twitch') this.ctx.badges.loadTwitch(c.meta.roomId); }
   pins() { return [...this.live.values()].filter((c) => c.pin).map((c) => ({ key: c.key, platform: c.platform, channel: c.channel, pin: c.pin })); }

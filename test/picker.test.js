@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { kickText, Picker } from '../src/main/picker.js';
+import { Emotes } from '../src/main/emotes.js';
 
 test('only emotes picked from the tray become Kick tags', () => {
   assert.equal(kickText('gg KEKW  Clap', { KEKW: '37226' }), 'gg [emote:37226:KEKW]  Clap');
@@ -56,4 +57,25 @@ test('your own and subscribed Kick emotes come along to other chats', async () =
   assert.equal((await p.kickCheck('pal')).ok, true);
   assert.match((await p.kickCheck('ex')).error, /not subscribed/);
   assert.match((await p.kickCheck('nobody')).error, /Could not find/);
+});
+
+test('the emote card says where an emote comes from', async () => {
+  const emotes = new Emotes(async (u) => ({ ok: true, json: async () => (u.includes('7tv.io/v3/users') ? { emote_set: { emotes: [{ name: 'here', flags: 0, data: { host: { url: '//cdn.7tv.app/emote/A' }, owner: { display_name: 'Maker' }, flags: 0 } }] } }
+    : u.includes('emote-sets/global') ? { emotes: [{ name: 'all', data: { host: { url: '//cdn.7tv.app/emote/B' } } }] } : {}) }));
+  await Promise.all([emotes.loadGlobals(), emotes.loadTwitch('1')]);
+  const p = new Picker({
+    emotes, endpoints: { twitchApi: '', kickSite: '' }, browserJson: async () => null, added: () => ['pal'],
+    accounts: { summary: () => ({ twitch: { name: 'me', userId: '9' }, kick: {} }), authed: async (_p, u) => ({ ok: true, body: { data: u.includes('/global') ? [{ id: '25' }] : [{ id: 'emotesv2_a', emote_type: 'subscriptions', tier: '2000' }, { id: 'f', emote_type: 'follower' }] } }) },
+    fetch: async (u) => ({ ok: true, json: async () => [{ slug: 'x', user_id: 3, emotes: u.endsWith('pal') ? [{ id: 8, name: 'palHi', subscribers_only: true }] : [{ id: 7, name: 'aHi' }] }, { name: 'Global', emotes: [{ id: 6, name: 'KEKW' }] }] }),
+  });
+  const tw = (name, url) => p.about({ platform: 'twitch', channel: 'tfue', meta: { roomId: '1' } }, { name, url });
+  const pic = (id) => `https://static-cdn.jtvnw.net/emoticons/v2/${id}/default/dark/2.0`;
+  assert.deepEqual(await tw('here', 'https://cdn.7tv.app/emote/A/2x.webp'), { what: '7TV channel emote', from: 'tfue', by: 'Maker' });
+  assert.deepEqual(await tw('all', 'https://cdn.7tv.app/emote/B/2x.webp'), { what: '7TV global emote' });
+  assert.deepEqual(await tw('a', pic('emotesv2_a')), { what: 'Tier 2 sub emote', from: 'tfue' });
+  assert.deepEqual(await tw('f', pic('f')), { what: 'Follower emote', from: 'tfue' });
+  assert.deepEqual(await tw('Kappa', pic('25')), { what: 'Twitch global emote' });
+  assert.deepEqual(await tw('other', pic('77')), { what: 'Twitch emote' });
+  const ki = (id) => p.about({ platform: 'kick', channel: 'a', meta: { userId: 1 } }, { name: 'x', url: `https://files.kick.com/emotes/${id}/fullsize` });
+  assert.deepEqual(await Promise.all([7, 8, 6, 5].map(ki)), [{ what: 'Channel emote', from: 'a' }, { what: 'Sub emote', from: 'pal' }, { what: 'Kick global emote' }, { what: 'Kick emote' }]);
 });

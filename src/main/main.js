@@ -6,6 +6,7 @@ import { Hub } from './hub.js';
 import { Emotes } from './emotes.js';
 import { Accounts } from './accounts.js';
 import { People } from './people.js';
+import { Commands } from './commands.js';
 import { Picker, kickText } from './picker.js';
 import { Badges } from './badges.js';
 import { Store } from './store.js';
@@ -40,6 +41,7 @@ let config;
 let cache;
 let secrets;
 let accounts;
+let commands;
 let updates;
 let updateReady = null;
 let dock;
@@ -89,6 +91,7 @@ app.whenReady().then(() => {
   accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); } });
   const badges = new Badges({ accounts, endpoints });
   const people = new People({ fetch, endpoints, accounts });
+  commands = new Commands({ accounts, fetch, endpoints, recent: (key) => hub.messages(key) });
   const picker = new Picker({
     fetch, endpoints, accounts, emotes, browserJson,
     open: () => [...hub.live.values()].filter((c) => c.platform === 'kick').map((c) => c.channel),
@@ -112,7 +115,7 @@ app.whenReady().then(() => {
   const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
   const calls = registerIpc(emotes, watcher, people, gotCode, picker);
   // What the OBS dock may ask for. Sign-in, setup and settings stay in the window.
-  const forDock = new Set(['emote-names', 'emote-list', 'person', 'send', 'moderate', 'reconnect', 'kick-check', 'open', 'copy']);
+  const forDock = new Set(['emote-about', 'emote-names', 'emote-list', 'person', 'send', 'command', 'moderate', 'reconnect', 'kick-check', 'open', 'copy']);
   dock = new Dock({
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
     replay: () => hub.replay(),
@@ -273,6 +276,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
   handle('copy', (v) => clipboard.writeText(String(v).slice(0, 300)));
   handle('kick-sub', async (name) => { const channel = normalizeChannel('kick', name); return channel ? { channel, ...await picker.kickCheck(channel) } : { ok: false, error: 'That is not a Kick channel name.' }; });
   handle('emote-list', (key) => { const c = hub.get(key); return c ? picker.list(c) : []; });
+  handle('emote-about', (key, e) => { const c = hub.get(key); return c && e?.url ? picker.about(c, { name: String(e.name), url: String(e.url) }) : null; });
   handle('emote-names', (key) => {
     const c = hub.get(key);
     return c ? emotes.names(c.platform, c.platform === 'twitch' ? c.meta.roomId : c.meta.userId) : [];
@@ -288,6 +292,11 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
     if (!['delete', 'timeout', 'ban', 'unban'].includes(action)) throw new Error('Unknown action.');
     return accounts.moderate(c.platform, c.meta, action, what || {});
   }));
+  handle('command', async (key, text) => {
+    const c = hub.get(key);
+    if (!c) return { ok: false, error: 'This channel is not open.' };
+    try { return { ok: true, done: await commands.run(c, String(text).slice(0, 600)) }; } catch (e) { return { ok: false, error: e.message, settings: e.settings, page: e.page }; }
+  });
   handle('send', (key, text, picked) => attempt(() => {
     const c = hub.get(key);
     if (!c) throw new Error('This channel is not open.');

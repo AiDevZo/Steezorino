@@ -135,6 +135,14 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .tray-list h4 .link { margin-left: 8px; font-weight: 400; }
 .tray-add .line { display: flex; gap: 6px; margin: 2px 0 4px; }
 .tray-add input { flex: 1; min-width: 0; }
+.tip { position: fixed; z-index: 60; max-width: 240px; padding: 10px 14px; text-align: center; background: #0e0e10; border: 1px solid #45454e; border-radius: 8px; box-shadow: 0 8px 30px #000a; pointer-events: none; font-size: 13px; overflow-wrap: anywhere; }
+.tip img { display: block; height: 72px; max-width: 200px; margin: 0 auto 6px; object-fit: contain; }
+.tip .dim { font-size: 12px; }
+.cmds { position: absolute; left: 8px; right: 8px; z-index: 5; max-width: 480px; max-height: min(330px, calc(100% - 100px)); overflow-y: auto; padding: 4px; background: var(--bar); border: 1px solid #45454e; border-radius: 8px; box-shadow: 0 8px 30px #000a; }
+.cmds .tray-note { padding: 4px 8px; }
+.cmd { padding: 5px 8px; border-radius: 5px; cursor: pointer; font-size: 13px; }
+.cmd:hover, .cmd[aria-selected=true] { background: var(--hover); }
+.cmd .only { float: right; color: var(--dim); font-size: 12px; }
 .tray-note { padding: 8px 2px; color: var(--dim); font-size: 12px; }
 .pick { contain: strict; height: 44px; padding: 5px; background: #222227; display: grid; place-items: center; overflow: hidden; }
 .pick:hover:enabled { background: var(--line); outline: 1px solid var(--accent); }

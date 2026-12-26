@@ -1,9 +1,10 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { COMMAND_SCOPES } from './commands.js';
 
 const KICK_PORT = 37145;
 export const KICK_REDIRECT = `http://localhost:${KICK_PORT}/callback`;
-const TWITCH_SCOPES = 'user:write:chat moderator:manage:banned_users moderator:manage:chat_messages user:read:emotes';
+const TWITCH_SCOPES = ['user:write:chat moderator:manage:banned_users moderator:manage:chat_messages user:read:emotes', ...COMMAND_SCOPES].join(' ');
 const KICK_SCOPES = 'user:read chat:write moderation:ban moderation:chat_message:manage';
 
 // Sign-in and sending for Twitch and Kick. Tokens stay on this computer,
@@ -19,7 +20,7 @@ export class Accounts {
     const one = (p) => {
       const a = this.secrets.get(p) || {};
       return { clientId: a.clientId || '', hasSecret: Boolean(a.clientSecret), name: a.token ? a.name : null, userId: a.token ? String(a.userId) : null,
-        ...(p === 'twitch' ? { emotes: Boolean(a.token && a.scopes?.includes('user:read:emotes')) } : {}) };
+        ...(p === 'twitch' ? { emotes: Boolean(a.token && a.scopes?.includes('user:read:emotes')), commands: Boolean(a.token && COMMAND_SCOPES.every((s) => a.scopes?.includes(s))) } : {}) };
     };
     return { twitch: one('twitch'), kick: one('kick'), kickRedirect: KICK_REDIRECT };
   }

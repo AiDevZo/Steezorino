@@ -71,6 +71,47 @@ export class Picker {
     });
   }
 
+  // What the card over an emote says: { what, from?, by? }.
+  async about(c, { name, url }) {
+    const room = String((c.platform === 'twitch' ? c.meta.roomId : c.meta.userId) || '');
+    const third = this.emotes.about(c.platform, room, name, url);
+    const site = { '7tv': '7TV', bttv: 'BetterTTV', ffz: 'FrankerFaceZ' }[third?.site];
+    if (third) return { what: `${site} ${third.here ? 'channel' : 'global'} emote`, ...(third.here ? { from: c.channel } : {}), ...(third.by ? { by: third.by } : {}) };
+    const tw = /\/emoticons\/v2\/([\w%]+)\//.exec(url)?.[1];
+    if (tw) return this.aboutTwitch(c, room, decodeURIComponent(tw)).catch(() => ({ what: 'Twitch emote' }));
+    const ki = /^https:\/\/files\.kick\.com\/emotes\/(\d+)\//.exec(url)?.[1];
+    if (ki) return this.aboutKick(c, ki).catch(() => ({ what: 'Kick emote' }));
+    return { what: { youtube: 'YouTube emoji', tiktok: 'TikTok sticker' }[c.platform] || 'Emote' };
+  }
+
+  // Twitch does not say whose an emote is, so it is looked for in this channel,
+  // the ones everyone has, and the user's own.
+  async aboutTwitch(c, room, id) {
+    if (!this.accounts.summary().twitch.name) return { what: 'Twitch emote' };
+    const listed = (path) => this.remember(`emotes:${path}`, async () => new Map((await this.helix(path)).data.map((e) => [e.id, { type: e.emote_type, tier: e.tier }])));
+    const [here, all] = await Promise.all([listed(`chat/emotes?broadcaster_id=${encodeURIComponent(room)}`), listed('chat/emotes/global')]);
+    const e = here.get(id);
+    if (e) return { what: { subscriptions: `Tier ${Number(e.tier) / 1000 || 1} sub emote`, follower: 'Follower emote', bitstier: 'Bits emote' }[e.type] || 'Channel emote', from: c.channel };
+    if (all.has(id)) return { what: 'Twitch global emote' };
+    const mine = await this.twitch(c, room).catch(() => []);
+    const set = mine.find((g) => g.items.some((x) => x.u.includes(`/v2/${encodeURIComponent(id)}/`)));
+    return set && set.title !== 'Twitch global' && set.title !== 'Other channels' ? { what: 'Channel emote', from: set.title } : { what: 'Twitch emote' };
+  }
+
+  async aboutKick(c, id) {
+    const me = this.accounts.summary().kick;
+    const [here, ...common] = await this.kickSets(c.channel);
+    const has = (s) => s.emotes.find((e) => e.id === id);
+    const say = (e, from) => ({ what: e.subs ? 'Sub emote' : 'Channel emote', from });
+    if (has(here)) return say(has(here), c.channel);
+    if (common.some(has)) return { what: 'Kick global emote' };
+    for (const name of new Set([normalizeChannel('kick', me.name || ''), ...this.added(), ...this.open()])) {
+      const [s] = name ? await this.kickSets(name).catch(() => [null]) : [null];
+      if (s && has(s)) return say(has(s), name);
+    }
+    return { what: 'Kick emote' };
+  }
+
   // This chat's emotes, then the ones the user may bring along: Kick lets sub
   // emotes be used in every chat, and other channel emotes only in their own.
   async kick(c, room) {

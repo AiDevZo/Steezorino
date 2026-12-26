@@ -232,7 +232,8 @@ function drawParts(parts) {
     if (p.t === 'emote') {
       const full = p.url || '';
       const src = moving() ? full : still(full);
-      const img = h('img', { class: `emo${p.over ? ' over' : ''}`, alt: p.name, title: p.name, loading: 'lazy', decoding: 'async', src });
+      const img = h('img', { class: `emo${p.over ? ' over' : ''}`, alt: p.name, loading: 'lazy', decoding: 'async', src });
+      img.emote = { name: p.name, url: full };
       // Emotes that never move may have no still version.
       img.addEventListener('error', () => { if (img.src !== full && src !== full) img.src = full; else img.replaceWith(p.name); });
       out.push(img);
@@ -249,6 +250,54 @@ function drawParts(parts) {
   }
   return out;
 }
+
+// The larger pictures the emote sites keep. Kick has one size.
+const large = (url) => url.replace(/(7tv\.app\/emote\/[^/]+)\/2x\./, '$1/4x.').replace(/(emoticons\/v2\/.*)\/2\.0$/, '$1/3.0').replace(/(betterttv\.net\/emote\/[^/]+)\/2x$/, '$1/3x').replace(/(frankerfacez\.com\/emote.*)\/2$/, '$1/4');
+
+// Resting the pointer on an emote shows a larger picture, the name to type and
+// where it comes from.
+let tip = null;
+function hideTip() { clearTimeout(tip?.wait); clearInterval(tip?.watch); tip?.el?.remove(); tip = null; }
+function showTip(img) {
+  hideTip();
+  const e = img.emote;
+  const mine = (tip = { img });
+  mine.wait = setTimeout(() => {
+    if (!img.isConnected) return hideTip();
+    const shot = h('img', { alt: '', src: large(e.url) });
+    shot.addEventListener('error', () => { if (shot.src !== e.url) shot.src = e.url; else shot.remove(); });
+    const about = h('div', { class: 'dim' });
+    // Some emotes are laid over the one before them.
+    const beside = (way) => { let x = img[way]; while (x?.nodeType === 3 && !x.data.trim()) x = x[way]; return x?.emote ? x : null; };
+    const next = beside('nextSibling');
+    const other = img.classList.contains('over') ? beside('previousSibling') : next?.classList.contains('over') ? next : null;
+    const el = (mine.el = h('div', { class: 'tip', role: 'tooltip' }, shot, h('b', {}, e.name), other ? h('div', { class: 'dim' }, `together with ${other.emote.name}`) : '', about));
+    const place = () => {
+      const at = img.getBoundingClientRect();
+      const top = at.top - el.offsetHeight - 6;
+      el.style.left = `${Math.max(4, Math.min(at.left + at.width / 2 - el.offsetWidth / 2, innerWidth - el.offsetWidth - 4))}px`;
+      el.style.top = `${top >= 4 ? top : Math.min(at.bottom + 6, innerHeight - el.offsetHeight - 4)}px`;
+    };
+    const say = (i) => { about.replaceChildren(...[i.what, i.from && `from ${i.from}`, i.by && `by ${i.by}`].filter(Boolean).map((t) => h('div', {}, t))); place(); };
+    document.body.append(el);
+    place();
+    // Chat moves on under a pointer that is resting.
+    mine.watch = setInterval(() => { if (!img.isConnected || !img.matches(':hover')) hideTip(); }, 200);
+    if (e.site) {
+      const all = / global$/.test(e.from);
+      return say({ what: all ? `${e.from} emote` : `${SITES[e.site]} channel emote`, from: all ? '' : e.from.replace(/ \(your channel\)$/, '') });
+    }
+    const msg = img.closest('.m')?.msg || img.closest('.pin')?.msg;
+    if (msg?.key) api.emoteAbout(msg.key, { name: e.name, url: e.url }).then((i) => { if (i && tip === mine) say(i); }).catch(() => {});
+  }, 120);
+}
+document.addEventListener('pointerover', (e) => {
+  const img = e.target.closest?.('.emo, .pick');
+  if (img === tip?.img) return;
+  if (img?.emote) showTip(img); else hideTip();
+});
+document.addEventListener('pointerleave', hideTip);
+document.addEventListener('pointerdown', hideTip, true);
 
 // Each platform's own site icon. Falls back to letters if it cannot load.
 const noIcon = new Set();
@@ -613,6 +662,7 @@ class SplitView {
           h('button', { class: 'x', title: 'Hide this pin', 'aria-label': 'Hide this pin', onclick: () => { closedPins.add(id); this.drawPins(); } }, '×')),
         h('div', { class: 'pin-text' }, (pin.user.badges || []).map(drawBadge), name, ': ', drawParts(pin.parts)))));
       el.pinId = id;
+      el.msg = m;
       this.pinBox.append(el);
       el.getBoundingClientRect(); // lets the closed state paint first, so it slides
       el.classList.add('open');
@@ -665,7 +715,7 @@ class SplitView {
     this.log.append(mine);
   }
   gone(hit) { this.log?.gone(hit); }
-  say(text) { this.log.el.append(drawMessage({ kind: 'system', text })); if (this.log.follow) this.log.stick(); }
+  say(text, ...more) { const el = drawMessage({ kind: 'system', text }); el.append(...more); this.log.el.append(el); if (this.log.follow) this.log.stick(); }
 
   find() {
     if (!this.finder) return;
@@ -702,7 +752,7 @@ class SplitView {
           onclick: () => { this.s.noSend = on ? [...this.s.noSend, key] : this.s.noSend.filter((k) => k !== key); save(); this.drawSend(); this.input.focus(); },
         }, platformMark(src, title)));
       }
-      this.input = h('input', { type: 'text', maxLength: 500, placeholder: 'Send a message', 'aria-label': 'Message', spellcheck: S().spelling, onkeydown: (e) => this.key(e), oninput: (e) => this.autofix(e) });
+      this.input = h('input', { type: 'text', maxLength: 500, placeholder: 'Send a message', 'aria-label': 'Message', spellcheck: S().spelling, onkeydown: (e) => this.key(e), oninput: (e) => { this.autofix(e); this.showCommands(); }, onblur: () => this.hideCommands() });
       kids.push(this.input, h('button', { class: 'emo-btn', title: 'Emotes', 'aria-label': 'Emotes', 'aria-expanded': Boolean(this.tray), onclick: () => (this.tray ? this.closeTray() : this.openTray()) }, lineIcon('smile')));
     } else if (this.s.sources.some((x) => accounts[x.platform])) {
       kids.push(dock ? h('span', { class: 'hint' }, 'To send messages, sign in from the Steezorino window.') : h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: openSettings }, 'Sign in to Twitch or Kick'), ' to send messages.'));
@@ -712,6 +762,58 @@ class SplitView {
     }
     this.send.replaceChildren(...kids);
     if (old && this.input) { this.input.value = old.value; if (old.focus) this.input.focus(); this.input.setSelectionRange(old.at, old.at); }
+  }
+
+  sendTo() { return this.s.sources.filter((x) => accounts[x.platform]?.name && !this.s.noSend.includes(keyOf(x))); }
+
+  // The list that opens when a message starts with a slash.
+  showCommands() {
+    this.hideCommands();
+    const m = /^\/([a-z]*)(\s?)/i.exec(this.input?.value || '');
+    if (!m) return;
+    const on = new Set(this.sendTo().map((x) => x.platform));
+    const q = m[1].toLowerCase();
+    const all = COMMANDS.filter((c) => c.on.some((p) => on.has(p)));
+    const list = m[2] ? all.filter((c) => c.name === q) : all.filter((c) => c.name.startsWith(q));
+    if (!list.length) return;
+    this.cmds = { list, i: 0, choose: !m[2] };
+    this.cmds.el = h('div', { class: 'cmds', role: 'listbox', 'aria-label': 'Commands' },
+      this.cmds.choose ? h('div', { class: 'tray-note' }, 'These work where you are a mod or the streamer.') : null,
+      list.map((c, i) => h('div', { class: 'cmd', role: 'option', 'aria-selected': this.cmds.choose && i === 0,
+        // Keeps the text cursor in the message box.
+        onpointerdown: (e) => { e.preventDefault(); if (this.cmds?.choose) this.pickCommand(c); } },
+      h('div', {}, h('b', {}, `/${c.name}`), c.args ? h('span', { class: 'dim' }, ` ${c.args}`) : '', c.on.length < on.size ? h('span', { class: 'only' }, `${PLATFORMS[c.on[0]].name} only`) : ''),
+      h('div', { class: 'dim' }, c.what))));
+    this.send.before(this.cmds.el);
+    this.cmds.el.style.bottom = `${this.send.offsetHeight + 6}px`;
+  }
+  hideCommands() { this.cmds?.el.remove(); this.cmds = null; }
+  pickCommand(c) { this.input.value = `/${c.name}${c.args ? ' ' : ''}`; this.showCommands(); }
+  // True if the key was used by the list.
+  commandKey(e) {
+    const c = this.cmds;
+    if (!c) return false;
+    if (e.key === 'Escape') { this.hideCommands(); e.stopPropagation(); return true; }
+    if (!c.choose) return false;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step) {
+      c.i = (c.i + step + c.list.length) % c.list.length;
+      [...c.el.querySelectorAll('.cmd')].forEach((x, i) => { x.setAttribute('aria-selected', i === c.i); if (i === c.i) x.scrollIntoView({ block: 'nearest' }); });
+      return true;
+    }
+    // A finished command is run by Enter, a part of one is filled in.
+    if (e.key === 'Tab' || (e.key === 'Enter' && !(c.i === 0 && c.list[0].name === this.input.value.slice(1).trim().toLowerCase()))) { this.pickCommand(c.list[c.i]); return true; }
+    return false;
+  }
+
+  // Runs a slash command on one platform and says what came of it.
+  async command(src, text) {
+    const r = await api.command(keyOf(src), text).catch(() => ({ ok: false, error: 'It did not go through. Try again.' }));
+    const name = PLATFORMS[src.platform].name;
+    const link = r.settings && !dock ? h('button', { class: 'link', onclick: openSettings }, 'Open Settings')
+      : r.page ? h('button', { class: 'link', onclick: () => api.open(`https://kick.com/popout/${src.channel}/chat`) }, 'Open Kick chat') : null;
+    if (r.ok ? r.done : r.error) this.say(`${name}: ${r.ok ? r.done : r.error}`, ...(link ? [' ', link] : []));
+    return r;
   }
 
   closeTray(back = true) {
@@ -771,16 +873,23 @@ class SplitView {
 
   async key(e) {
     if (e.key === 'Backspace' && !e.ctrlKey && this.undoFix()) { e.preventDefault(); return; }
+    if (this.commandKey(e)) { e.preventDefault(); return; }
     const el = this.input;
     if (e.key !== 'Tab') this.comp = null;
     if (e.key === 'Enter') {
       const text = el.value.trim();
       if (!text) return;
-      const to = this.s.sources.filter((x) => accounts[x.platform]?.name && !this.s.noSend.includes(keyOf(x)));
+      const to = this.sendTo();
       if (!to.length) return this.say('Turn on at least one platform beside the message box.');
       el.value = '';
+      this.hideCommands();
       this.sent.push(text);
       this.at = this.sent.length;
+      if (/^\/(?!me(\s|$))[a-z0-9]+(\s|$)/i.test(text)) {
+        const got = await Promise.all(to.map((x) => this.command(x, text)));
+        if (got.every((r) => !r.ok) && !this.input.value) this.input.value = text;
+        return;
+      }
       const res = await Promise.all(to.map((x) => api.send(keyOf(x), text, x.platform === 'kick' ? this.picked : undefined)));
       res.forEach((r, i) => { if (!r.ok) this.say(`${PLATFORMS[to[i].platform].name} did not send "${text}": ${r.error}`); });
       if (res.every((r) => !r.ok) && !el.value) el.value = text;
@@ -825,6 +934,33 @@ class SplitView {
     el.setSelectionRange(left.length, left.length);
   }
 }
+
+/* ---------- commands ---------- */
+const BOTH = ['twitch', 'kick'];
+const T = ['twitch'];
+const COMMANDS = [
+  ['clear', '', 'Clears the chat. On Kick it deletes the latest messages', BOTH],
+  ['timeout', 'name 10m reason', 'Times someone out. 10 minutes if you leave out the length', BOTH],
+  ['ban', 'name reason', 'Bans someone', BOTH],
+  ['unban', 'name', 'Ends a ban or timeout', BOTH],
+  ['slow', '30', 'Seconds between messages. /slow off ends it', T],
+  ['followers', '10m', 'Only followers can chat. /followers off ends it', T],
+  ['subscribers', '', 'Only subs can chat. /subscribers off ends it', T],
+  ['emoteonly', '', 'Only emotes. /emoteonly off ends it', T],
+  ['uniquechat', '', 'No repeated messages. /uniquechat off ends it', T],
+  ['announce', 'message', 'Sends a highlighted message', T],
+  ['pin', 'message', 'Sends a message and pins it for 20 minutes', T],
+  ['unpin', '', 'Takes down the pinned message', T],
+  ['warn', 'name reason', 'Warns someone. They must accept it before chatting', T],
+  ['shoutout', 'name', 'Shows another streamer to your chat', T],
+  ['raid', 'name', 'Streamer only. Sends your viewers to another channel', T],
+  ['unraid', '', 'Streamer only. Stops the raid', T],
+  ['commercial', '30', 'Streamer only. Plays an ad, in seconds', T],
+  ['mod', 'name', 'Streamer only. Makes someone a mod', T],
+  ['unmod', 'name', 'Streamer only. Removes a mod', T],
+  ['vip', 'name', 'Streamer only. Makes someone a VIP', T],
+  ['unvip', 'name', 'Streamer only. Removes a VIP', T],
+].map(([name, args, what, on]) => ({ name, args, what, on }));
 
 /* ---------- emote tray ---------- */
 const SITES = { recent: 'Recent', '7tv': '7TV', twitch: 'Twitch', kick: 'Kick', bttv: 'BTTV', ffz: 'FFZ' };
@@ -930,12 +1066,14 @@ class Tray {
   more() {
     while (this.queue?.length && this.list.scrollTop + this.list.clientHeight * 2 > this.list.scrollHeight - 200) {
       for (const x of this.queue.splice(0, 60)) {
-        if (x.title) { this.grid = h('div', { class: 'tray-grid' }); this.list.append(h('h4', {}, x.title, x.added && !dock ? h('button', { class: 'link', onclick: () => { cfg.kickSubs = cfg.kickSubs.filter((c) => c !== x.added); save(); this.load(); } }, 'Remove') : null), x.hint ? h('div', { class: 'tray-note' }, x.hint) : '', this.grid); continue; }
+        if (x.title) { this.title = x.title; this.grid = h('div', { class: 'tray-grid' }); this.list.append(h('h4', {}, x.title, x.added && !dock ? h('button', { class: 'link', onclick: () => { cfg.kickSubs = cfg.kickSubs.filter((c) => c !== x.added); save(); this.load(); } }, 'Remove') : null), x.hint ? h('div', { class: 'tray-note' }, x.hint) : '', this.grid); continue; }
         const full = x.u;
         const img = h('img', { alt: x.n, loading: 'lazy', decoding: 'async', draggable: false, src: moving() ? full : still(full) });
         img.addEventListener('error', () => { if (img.src !== full) img.src = full; else img.replaceWith(h('span', { class: 'pick-name' }, x.n)); }, { once: false });
-        this.grid.append(h('button', { class: `pick${x.lock ? ' lock' : ''}`, disabled: x.lock, title: x.lock ? `${x.n}\nSubscribers only` : x.n, 'aria-label': x.n,
-          onclick: () => this.v.insert(x) }, img));
+        const btn = h('button', { class: `pick${x.lock ? ' lock' : ''}`, disabled: x.lock, ...(x.lock ? { title: `${x.n}\nSubscribers only` } : {}), 'aria-label': x.n,
+          onclick: () => this.v.insert(x) }, img);
+        this.grid.append(btn);
+        btn.emote = { name: x.n, url: full, from: this.title, site: x.site };
       }
     }
   }
@@ -1190,8 +1328,9 @@ const copyButton = (value) => { const b = h('button', { class: 'alt-btn', onclic
 
 function signedIn(p, redraw) {
   const msg = h('div', { class: 'err', role: 'status' });
-  // Sign-ins from before the emote tray did not ask Twitch for this.
-  const allow = p === 'twitch' && !accounts.twitch.emotes ? h('button', { class: 'main', onclick: async () => {
+  // Sign-ins from before the emote tray and commands did not ask Twitch for these.
+  const more = !accounts.twitch.emotes ? 'Allow Twitch emotes and commands' : 'Allow Twitch commands';
+  const allow = p === 'twitch' && !(accounts.twitch.emotes && accounts.twitch.commands) ? h('button', { class: 'main', onclick: async () => {
     allow.disabled = true;
     allow.textContent = 'Waiting for your browser';
     msg.className = 'err';
@@ -1200,9 +1339,9 @@ function signedIn(p, redraw) {
     const r = await api.login('twitch');
     if (r.ok) return redraw();
     allow.disabled = false;
-    allow.textContent = 'Allow Twitch emotes';
+    allow.textContent = more;
     msg.replaceChildren(r.error);
-  } }, 'Allow Twitch emotes') : null;
+  } }, more) : null;
   return h('div', {}, h('div', { class: 'opt' }, h('b', { class: p }, PLATFORMS[p].name), `Signed in as ${accounts[p].name}`, allow,
     h('button', { class: 'alt-btn', onclick: async () => { await api.logout(p); accounts[p].name = null; redraw(); } }, 'Sign out')), msg);
 }

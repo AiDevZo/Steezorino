@@ -30,6 +30,19 @@ Twitch, Kick, YouTube and TikTok, together. Free.
 2. Drag **Steezorino** into the **Applications** folder.
 3. Open it. If your Mac blocks it, open **System Settings**, then **Privacy & Security**, scroll down and click **Open Anyway**.
 
+## System requirements
+
+| | Windows | Mac |
+|---|---|---|
+| **System** | Windows 10 or 11, 64-bit | macOS 13 (Ventura) or newer, Intel or Apple chip |
+| **Memory** | 4 GB, 8 GB or more is better | 4 GB, 8 GB or more is better |
+| **Free space** | 500 MB | 1 GB |
+| **Internet** | Needed to load chat | Needed to load chat |
+
+You do not need a gaming PC or a graphics card. Steezorino uses about 300 MB of memory while it is open, like a few browser tabs. On an older computer, turn on **Light mode** in **Settings**.
+
+It does not run on phones, Chromebooks, Windows 7 or Windows 8.
+
 ## How to use it
 
 1. Type the name of the channel you want to watch, next to Twitch, Kick, YouTube or TikTok. You can fill in one or all of them.
@@ -41,8 +54,8 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 
 - 💬 Shows every chat in one list, with an icon for where each message came from
 - ✍️ Sends to Twitch and Kick at the same time
-- 😀 Emote tray with 7TV, Twitch and Kick emotes
-- 🔨 Mod tools: delete messages, time out and ban
+- 😀 Emote tray with 7TV, Twitch and Kick emotes. Point at any emote to see its name
+- 🔨 Mod tools: delete messages, time out and ban, with a click or by typing commands like `/timeout`
 - 📌 Pinned messages, badges and user cards
 - 🎥 Fits inside OBS as a dock
 - 🔄 Updates itself on Windows
@@ -57,7 +70,7 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 
 **How do I get the newest version?** On Windows it updates by itself. You can also open **Settings** and click **Check for updates**. On a Mac, the same button takes you to the download.
 
-**Will it run on my computer?** You need Windows 10 or newer, or a recent Mac. It uses about 300 MB of memory, like a few browser tabs, and very little of your processor. On an older computer, turn on **Light mode** in Settings.
+**Will it run on my computer?** Most likely. See [System requirements](#system-requirements).
 
 **Something is broken?** [Tell us here](../../issues/new) and say what you were doing when it happened.
 
@@ -71,6 +84,7 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 
 - `src/main/connectors/` - one file per platform
 - `src/main/accounts.js` - Twitch and Kick sign-in and sending
+- `src/main/commands.js` - slash commands
 - `src/main/emotes.js`, `src/main/picker.js` - emotes and the emote tray
 - `src/main/dock.js` - the OBS dock
 - `src/ui/` - the window
