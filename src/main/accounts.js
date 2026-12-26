@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 
 const KICK_PORT = 37145;
 export const KICK_REDIRECT = `http://localhost:${KICK_PORT}/callback`;
-const TWITCH_SCOPES = 'user:write:chat moderator:manage:banned_users moderator:manage:chat_messages';
+const TWITCH_SCOPES = 'user:write:chat moderator:manage:banned_users moderator:manage:chat_messages user:read:emotes';
 const KICK_SCOPES = 'user:read chat:write moderation:ban moderation:chat_message:manage';
 
 // Sign-in and sending for Twitch and Kick. Tokens stay on this computer,
@@ -18,7 +18,8 @@ export class Accounts {
   summary() {
     const one = (p) => {
       const a = this.secrets.get(p) || {};
-      return { clientId: a.clientId || '', hasSecret: Boolean(a.clientSecret), name: a.token ? a.name : null, userId: a.token ? String(a.userId) : null };
+      return { clientId: a.clientId || '', hasSecret: Boolean(a.clientSecret), name: a.token ? a.name : null, userId: a.token ? String(a.userId) : null,
+        ...(p === 'twitch' ? { emotes: Boolean(a.token && a.scopes?.includes('user:read:emotes')) } : {}) };
     };
     return { twitch: one('twitch'), kick: one('kick'), kickRedirect: KICK_REDIRECT };
   }
@@ -63,7 +64,7 @@ export class Accounts {
       });
       if (t.ok) {
         const v = await (await this.fetch(`${this.ep.twitchId}/oauth2/validate`, { headers: { authorization: `OAuth ${t.body.access_token}` } })).json();
-        this.save('twitch', { clientId, token: t.body.access_token, refresh: t.body.refresh_token, name: v.login, userId: v.user_id });
+        this.save('twitch', { clientId, token: t.body.access_token, refresh: t.body.refresh_token, name: v.login, userId: v.user_id, scopes: v.scopes });
         return;
       }
       if (!/authorization_pending|slow_down/.test(t.body.message || '')) throw new Error(`Twitch refused the sign-in: ${t.body.message || t.status}`);

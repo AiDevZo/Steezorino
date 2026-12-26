@@ -36,7 +36,7 @@
     },
     saveConfig: async (c) => { try { localStorage.setItem('dock', JSON.stringify({ active: c.active, fontSize: c.settings.fontSize })); } catch {} },
     setSources: call('statuses'), reconnect: call('reconnect'), kickCheck: call('kick-check'), open: call('open'), copy: call('copy'),
-    emoteNames: call('emote-names'), person: call('person'), send: attempt('send'), moderate: attempt('moderate'),
+    emoteNames: call('emote-names'), emoteList: call('emote-list'), person: call('person'), send: attempt('send'), moderate: attempt('moderate'),
     onChat: on('chat'), onAccounts: on('accounts'), onConfig: on('config'), onSetupCode: nothing, onTwitchCode: nothing, onUpdateReady: nothing,
     onTop: nothing, setupWatch: nothing, installUpdate: nothing,
   };

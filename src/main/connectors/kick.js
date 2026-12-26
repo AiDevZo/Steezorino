@@ -79,8 +79,22 @@ export class KickConnector extends Connector {
       const res = await this.ctx.fetch(`${this.ctx.endpoints.kickSite}/api/v2/channels/${this.meta.channelId}/messages`, { headers: { accept: 'application/json' } });
       if (!res.ok) return;
       const body = await res.json();
+      this.fillGap(body?.data?.messages);
       if (body?.data && 'pinned_message' in body.data) this.showPin(body.data.pinned_message);
     } catch {}
+  }
+
+  // Kick lists its latest messages here too. The first list only says what came
+  // before we joined. Later ones bring back anything a lost connection missed.
+  fillGap(list) {
+    if (!Array.isArray(list)) return;
+    const first = !this.joined;
+    this.joined = true;
+    for (const d of [...list].reverse()) {
+      if (!d?.id || !d.sender) continue;
+      if (first) { this.known(`ki-${d.id}`); continue; }
+      try { this.message(this.toMessage({ ...d, metadata: typeof d.metadata === 'string' ? parse(d.metadata) : d.metadata })); } catch {}
+    }
   }
 
   showPin(p) {

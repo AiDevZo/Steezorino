@@ -6,6 +6,7 @@ import { Hub } from './hub.js';
 import { Emotes } from './emotes.js';
 import { Accounts } from './accounts.js';
 import { People } from './people.js';
+import { Picker, kickText } from './picker.js';
 import { Badges } from './badges.js';
 import { Store } from './store.js';
 import { normalizeChannel } from './channels.js';
@@ -86,6 +87,7 @@ app.whenReady().then(() => {
   accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); } });
   const badges = new Badges({ accounts, endpoints });
   const people = new People({ fetch, endpoints, accounts });
+  const picker = new Picker({ fetch, endpoints, accounts, emotes, browserJson });
   hub = new Hub({
     fetch, emotes, badges, endpoints, cache, browserJson, pinEvery: dev?.pinEvery, twitchPin: (id) => accounts.twitchPin(id),
     WebSocket: globalThis.WebSocket,
@@ -102,9 +104,9 @@ app.whenReady().then(() => {
     send('setup-code', { platform: p, kind });
   };
   const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
-  const calls = registerIpc(emotes, watcher, people, gotCode);
+  const calls = registerIpc(emotes, watcher, people, gotCode, picker);
   // What the OBS dock may ask for. Sign-in, setup and settings stay in the window.
-  const forDock = new Set(['emote-names', 'person', 'send', 'moderate', 'reconnect', 'kick-check', 'open', 'copy']);
+  const forDock = new Set(['emote-names', 'emote-list', 'person', 'send', 'moderate', 'reconnect', 'kick-check', 'open', 'copy']);
   dock = new Dock({
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
     replay: () => hub.replay(),
@@ -119,7 +121,7 @@ app.whenReady().then(() => {
   createWindow();
   // Connections do not survive sleep, and waiting for each to notice is slow.
   powerMonitor.on('resume', () => setTimeout(() => hub.reconnectAll(), 2500));
-  updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onReady: (v) => { updateReady = v; send('update-ready', v); drawTray(); } });
+  updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onProgress: (p) => send('update-progress', p), onReady: (v) => { updateReady = v; send('update-ready', v); drawTray(); } });
 });
 
 function createWindow() {
@@ -136,6 +138,7 @@ function createWindow() {
   });
   win.on('query-session-end', () => { quitting = true; }); // Windows is shutting down
   recover();
+  win.webContents.on('context-menu', (_e, p) => textMenu(p));
   const save = () => { if (!win.isMinimized() && !win.isMaximized()) config.set('bounds', win.getBounds()); };
   win.on('resized', save);
   win.on('moved', save);
@@ -159,6 +162,21 @@ function recover() {
   });
   win.on('unresponsive', () => { clearTimeout(frozen); frozen = setTimeout(() => { note('window', 'stopped responding'); if (!win.isDestroyed()) win.webContents.forcefullyCrashRenderer(); }, 12_000); });
   win.on('responsive', () => clearTimeout(frozen));
+}
+
+// Right-click in a text box: spelling suggestions first, then the usual.
+function textMenu(p) {
+  const wc = win.webContents;
+  const items = [];
+  if (p.isEditable && p.misspelledWord) {
+    for (const word of p.dictionarySuggestions.slice(0, 5)) items.push({ label: word, click: () => wc.replaceMisspelling(word) });
+    if (!items.length) items.push({ label: 'No suggestions', enabled: false });
+    items.push({ type: 'separator' }, { label: `Add "${p.misspelledWord}" to dictionary`, click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: 'separator' });
+  }
+  const can = p.editFlags;
+  if (p.isEditable) items.push({ role: 'cut', enabled: can.canCut }, { role: 'copy', enabled: can.canCopy }, { role: 'paste', enabled: can.canPaste }, { role: 'selectAll', enabled: can.canSelectAll });
+  else if (p.selectionText.trim()) items.push({ role: 'copy' });
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
 }
 
 function showWindow() {
@@ -189,14 +207,14 @@ function installUpdate() {
   if (!updateReady || dev) return;
   if (process.platform === 'darwin') return openUrl(RELEASES);
   quitting = true;
-  updates.quitAndInstall(true, true);
+  updates.install();
 }
 
 function openUrl(url) {
   try { if (['https:', 'http:'].includes(new URL(url).protocol)) shell.openExternal(url); } catch {}
 }
 
-function registerIpc(emotes, watcher, people, gotCode) {
+function registerIpc(emotes, watcher, people, gotCode, picker) {
   const calls = {};
   const handle = (name, fn) => {
     calls[name] = fn;
@@ -219,6 +237,7 @@ function registerIpc(emotes, watcher, people, gotCode) {
   handle('reconnect', (key) => hub.reconnect(key));
   handle('kick-check', (key) => hub.get(key)?.userCheck?.());
   handle('update-install', installUpdate);
+  handle('update-check', () => (updateReady ? { state: 'found', version: updateReady } : updates.check()));
   handle('open', (url) => openUrl(url));
   handle('tray', (on) => setTray(Boolean(on) && process.platform !== 'darwin'));
   handle('wake', () => hub.wake());
@@ -229,6 +248,7 @@ function registerIpc(emotes, watcher, people, gotCode) {
   handle('setup-reset', (p) => accounts.saveApp(p, { clientId: '', clientSecret: '' }));
   handle('person', (key, who) => { const c = hub.get(key); return c ? people.get(c.platform, c.channel, who || {}) : {}; });
   handle('copy', (v) => clipboard.writeText(String(v).slice(0, 300)));
+  handle('emote-list', (key) => { const c = hub.get(key); return c ? picker.list(c) : []; });
   handle('emote-names', (key) => {
     const c = hub.get(key);
     return c ? emotes.names(c.platform, c.platform === 'twitch' ? c.meta.roomId : c.meta.userId) : [];
@@ -244,10 +264,13 @@ function registerIpc(emotes, watcher, people, gotCode) {
     if (!['delete', 'timeout', 'ban', 'unban'].includes(action)) throw new Error('Unknown action.');
     return accounts.moderate(c.platform, c.meta, action, what || {});
   }));
-  handle('send', (key, text) => attempt(() => {
+  handle('send', (key, text, picked) => attempt(() => {
     const c = hub.get(key);
     if (!c) throw new Error('This channel is not open.');
-    return accounts.send(c.platform, c.meta, String(text).slice(0, 500));
+    let t = String(text).slice(0, 500);
+    if (c.platform === 'kick') t = kickText(t, picked);
+    if (t.length > 500) throw new Error('Too long for Kick. Each Kick emote takes up about 20 letters.');
+    return accounts.send(c.platform, c.meta, t);
   }));
   return calls;
 }

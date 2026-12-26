@@ -10,6 +10,8 @@ export class Connector {
     this.attempt = 0;
     this.timers = new Set();
     this.meta = {};
+    this.ids = new Set();
+    this.oldIds = new Set();
   }
 
   start() { this.run(); }
@@ -26,7 +28,9 @@ export class Connector {
   retry(detail, ms) {
     if (this.stopped || this.retryTimer) return;
     this.cleanup();
-    const wait = ms ?? Math.min(30_000, 1500 * 2 ** this.attempt++) + Math.random() * 500;
+    // Most drops are over at once, so the first try comes right away.
+    const n = this.attempt++;
+    const wait = ms ?? (n ? Math.min(30_000, 1500 * 2 ** (n - 1)) + Math.random() * 500 : 250);
     this.status('retrying', `${detail}. Trying again in ${humanWait(wait)}.`);
     this.retryTimer = this.later(() => { this.retryTimer = null; this.run(); }, wait);
   }
@@ -54,8 +58,18 @@ export class Connector {
   }
 
   message(m) {
-    if (this.stopped) return;
+    if (this.stopped || this.known(m.id)) return;
     this.emit('message', { key: this.key, platform: this.platform, channel: this.channel, kind: 'chat', ts: Date.now(), ...m });
+  }
+
+  // True if this message was already shown. After a reconnect some platforms
+  // send the last few again. Remembers the latest 3,000 to 6,000.
+  known(id) {
+    if (!id) return false;
+    if (this.ids.has(id) || this.oldIds.has(id)) return true;
+    this.ids.add(id);
+    if (this.ids.size >= 3000) { this.oldIds = this.ids; this.ids = new Set(); }
+    return false;
   }
 
   // The pinned message, or null. Only real changes are passed on.

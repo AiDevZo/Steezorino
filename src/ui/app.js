@@ -1,3 +1,5 @@
+import { fixTypo } from './typos.js';
+
 const api = window.api;
 const dock = Boolean(api.dock); // running inside OBS rather than in the window
 const PLATFORMS = {
@@ -28,7 +30,7 @@ const keyOf = (s) => `${s.platform}:${s.channel}`;
 
 /* ---------- state ---------- */
 const defaults = {
-  fontSize: 14, timestamps: true, alternate: true, events: true, sound: false, onTop: false, tray: false, moving: true,
+  fontSize: 14, timestamps: true, alternate: true, events: true, sound: false, onTop: false, tray: false, moving: true, autofix: false, spelling: true,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 let cfg;
@@ -62,7 +64,7 @@ async function init() {
   version = got.version;
   hasEulerKey = got.hasEulerKey;
   if (dock) { document.body.classList.add('dock'); api.onConfig(follow); }
-  api.onAccounts((a) => { accounts = a; views.forEach((v) => v.drawSend?.()); });
+  api.onAccounts((a) => { accounts = a; views.forEach((v) => { v.drawSend?.(); v.tray?.load(); }); });
   applySettings();
   render();
   if (got.recent?.length) onBatch(got.recent); // after a restart of the window
@@ -441,6 +443,7 @@ function renameTab(t, el) {
 /* ---------- splits ---------- */
 function render() {
   drawTabs();
+  for (const v of views) v.closeTray?.(false);
   views = [];
   const host = $('#splits');
   host.replaceChildren();
@@ -516,6 +519,8 @@ class SplitView {
     });
     this.names = new Map();
     this.sent = [];
+    this.leave = new Set(); // words the user put back after a fix
+    this.picked = {}; // Kick emotes put in from the tray: name -> number
     if (!split.sources.length) return this.drawSetup();
     this.drawChat();
   }
@@ -576,7 +581,7 @@ class SplitView {
         title: `${PLATFORMS[src.platform].name}: ${label(src)}\n${words[st.state]}\nClick to ${off ? 'show' : 'hide'} it. Right-click for more.`,
         oncontextmenu: (e) => this.chipMenu(e, src),
         onclick: () => { this.s.hidden = off ? this.s.hidden.filter((k) => k !== key) : [...this.s.hidden, key]; save(); this.drawStatus(); this.drawPins(); this.refill(); },
-      }, h('span', { class: `dot ${st.state}` }), PLATFORMS[src.platform].name);
+      }, h('span', { class: `dot ${st.state}` }), platformMark(src, ''), h('span', { class: 'who' }, label(src)));
     }));
     this.notes.replaceChildren(...this.s.sources.flatMap((src) => {
       const st = status.get(keyOf(src));
@@ -675,6 +680,9 @@ class SplitView {
   /* Sending */
   drawSend() {
     if (!this.send) return;
+    // This also runs when a sign-in renews itself, so text being typed is kept.
+    const old = this.input && { value: this.input.value, at: this.input.selectionStart, focus: document.activeElement === this.input };
+    this.input = null;
     const can = this.s.sources.filter((x) => accounts[x.platform]?.name);
     const pages = this.s.sources.filter((x) => x.platform === 'youtube' || x.platform === 'tiktok');
     const kids = [];
@@ -687,11 +695,11 @@ class SplitView {
         const title = `${on ? 'Sending' : 'Not sending'} to ${where} as ${accounts[src.platform].name}\nClick to turn ${on ? 'off' : 'on'}`;
         kids.push(h('button', {
           class: `to ${src.platform}`, 'aria-pressed': on, 'aria-label': `Send to ${where}`, title,
-          onclick: () => { this.s.noSend = on ? [...this.s.noSend, key] : this.s.noSend.filter((k) => k !== key); save(); const v = this.input.value; this.drawSend(); this.input.value = v; this.input.focus(); },
+          onclick: () => { this.s.noSend = on ? [...this.s.noSend, key] : this.s.noSend.filter((k) => k !== key); save(); this.drawSend(); this.input.focus(); },
         }, platformMark(src, title)));
       }
-      this.input = h('input', { type: 'text', maxLength: 500, placeholder: 'Send a message', 'aria-label': 'Message', onkeydown: (e) => this.key(e) });
-      kids.push(this.input);
+      this.input = h('input', { type: 'text', maxLength: 500, placeholder: 'Send a message', 'aria-label': 'Message', spellcheck: S().spelling, onkeydown: (e) => this.key(e), oninput: (e) => this.autofix(e) });
+      kids.push(this.input, h('button', { class: 'emo-btn', title: 'Emotes', 'aria-label': 'Emotes', 'aria-expanded': Boolean(this.tray), onclick: () => (this.tray ? this.closeTray() : this.openTray()) }, lineIcon('smile')));
     } else if (this.s.sources.some((x) => accounts[x.platform])) {
       kids.push(dock ? h('span', { class: 'hint' }, 'To send messages, sign in from the Steezorino window.') : h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: openSettings }, 'Sign in to Twitch or Kick'), ' to send messages.'));
     } else kids.push(h('span', { class: 'hint' }, 'Reply on the platform:'));
@@ -699,9 +707,66 @@ class SplitView {
       kids.push(h('button', { class: 'ghost', title: `Opens the ${PLATFORMS[src.platform].name} chat in your browser`, onclick: () => openPage(src) }, `Reply on ${PLATFORMS[src.platform].name}`));
     }
     this.send.replaceChildren(...kids);
+    if (old && this.input) { this.input.value = old.value; if (old.focus) this.input.focus(); this.input.setSelectionRange(old.at, old.at); }
+  }
+
+  closeTray(back = true) {
+    if (!this.tray) return;
+    this.tray.close();
+    this.tray = null;
+    $('.emo-btn', this.send)?.setAttribute('aria-expanded', false);
+    if (back) this.input?.focus();
+  }
+  openTray() {
+    for (const v of views) v.closeTray?.(false);
+    this.tray = new Tray(this);
+    $('.emo-btn', this.send)?.setAttribute('aria-expanded', true);
+  }
+  // Puts an emote where the text cursor is, with the spaces it needs.
+  insert(e) {
+    const el = this.input;
+    if (!el) return;
+    if (e.site === 'kick') this.picked[e.n] = e.id; else delete this.picked[e.n];
+    const at = el.selectionStart ?? el.value.length;
+    const [left, right] = [el.value.slice(0, at), el.value.slice(el.selectionEnd ?? at)];
+    const add = `${left && !/\s$/.test(left) ? ' ' : ''}${e.n}${/^\s/.test(right) ? '' : ' '}`;
+    if (left.length + add.length + right.length > el.maxLength) return;
+    el.value = left + add + right;
+    el.setSelectionRange(at + add.length, at + add.length);
+    cfg.recentEmotes = [{ site: e.site, n: e.n }, ...(cfg.recentEmotes || []).filter((x) => x.n !== e.n || x.site !== e.site)].slice(0, 40);
+    save();
+  }
+
+  // Fixes a clear typo once the word is finished. Backspace right after puts
+  // the word back, and it is then left alone.
+  autofix(e) {
+    this.fixed = null;
+    if (!S().autofix || e.isComposing || e.inputType !== 'insertText' || !/^[\s.,!?;:]$/.test(e.data || '')) return;
+    const el = this.input;
+    const at = el.selectionStart;
+    const m = /(?:^|\s)([A-Za-z]+)$/.exec(el.value.slice(0, at - 1));
+    const good = m && !this.leave.has(m[1]) && !this.names.has(m[1]) && fixTypo(m[1]);
+    if (!good || el.value.length + good.length - m[1].length > el.maxLength) return;
+    const from = at - 1 - m[1].length;
+    el.setRangeText(good, from, at - 1, 'preserve');
+    const end = from + good.length + 1;
+    el.setSelectionRange(end, end);
+    this.fixed = { word: m[1], from, end, text: el.value };
+  }
+  undoFix() {
+    const f = this.fixed;
+    this.fixed = null;
+    const el = this.input;
+    if (!f || el.value !== f.text || el.selectionStart !== f.end || el.selectionEnd !== f.end) return false;
+    this.leave.add(f.word);
+    el.setRangeText(f.word, f.from, f.end - 1, 'preserve');
+    const end = f.from + f.word.length + 1;
+    el.setSelectionRange(end, end);
+    return true;
   }
 
   async key(e) {
+    if (e.key === 'Backspace' && !e.ctrlKey && this.undoFix()) { e.preventDefault(); return; }
     const el = this.input;
     if (e.key !== 'Tab') this.comp = null;
     if (e.key === 'Enter') {
@@ -712,7 +777,7 @@ class SplitView {
       el.value = '';
       this.sent.push(text);
       this.at = this.sent.length;
-      const res = await Promise.all(to.map((x) => api.send(keyOf(x), text)));
+      const res = await Promise.all(to.map((x) => api.send(keyOf(x), text, x.platform === 'kick' ? this.picked : undefined)));
       res.forEach((r, i) => { if (!r.ok) this.say(`${PLATFORMS[to[i].platform].name} did not send "${text}": ${r.error}`); });
       if (res.every((r) => !r.ok) && !el.value) el.value = text;
     } else if (e.key === 'ArrowUp' && this.sent.length) {
@@ -754,6 +819,101 @@ class SplitView {
     const left = `${c.head}${c.list[c.i]} `;
     el.value = left + c.after;
     el.setSelectionRange(left.length, left.length);
+  }
+}
+
+/* ---------- emote tray ---------- */
+const SITES = { recent: 'Recent', '7tv': '7TV', twitch: 'Twitch', kick: 'Kick', bttv: 'BTTV', ffz: 'FFZ' };
+class Tray {
+  constructor(view) {
+    this.v = view;
+    this.groups = null;
+    this.tabs = h('div', { class: 'tray-tabs', role: 'tablist' });
+    this.search = h('input', { type: 'search', placeholder: 'Search emotes', 'aria-label': 'Search emotes', spellcheck: false,
+      oninput: () => this.draw(), onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); $('.pick:not(:disabled)', this.list)?.click(); } } });
+    this.list = h('div', { class: 'tray-list', onscroll: () => this.more() });
+    this.el = h('div', { class: 'tray', role: 'dialog', 'aria-label': 'Emotes' }, this.tabs, this.search, this.list);
+    this.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); view.closeTray(); } });
+    this.away = (e) => { if (!this.el.contains(e.target) && !e.target.closest?.('.send')) view.closeTray(false); };
+    document.addEventListener('pointerdown', this.away, true);
+    view.send.before(this.el);
+    this.el.style.bottom = `${view.send.offsetHeight + 6}px`;
+    this.draw();
+    this.search.focus();
+    this.load();
+  }
+  close() { document.removeEventListener('pointerdown', this.away, true); this.el.remove(); }
+
+  async load() {
+    const from = this.v.s.sources.filter((x) => x.platform === 'twitch' || x.platform === 'kick');
+    const got = await Promise.all(from.map((x) => api.emoteList(keyOf(x)).catch(() => [])));
+    if (!this.el.isConnected) return;
+    // The global sets come with every chat but belong in the tray once.
+    const seen = new Set();
+    this.groups = got.flat().filter((g) => { const k = `${g.site}|${g.title}|${g.items[0]?.u}`; if (seen.has(k)) return false; seen.add(k); return true; })
+      .sort((a, b) => / global$/.test(a.title) - / global$/.test(b.title));
+    for (const g of this.groups) for (const e of g.items) e.site = g.site;
+    this.draw();
+  }
+
+  recent() {
+    const all = new Map((this.groups || []).flatMap((g) => g.items).filter((e) => !e.lock).map((e) => [`${e.site}|${e.n}`, e]));
+    return (cfg.recentEmotes || []).map((x) => all.get(`${x.site}|${x.n}`)).filter(Boolean);
+  }
+
+  draw() {
+    const has = (site) => this.groups?.some((g) => g.site === site);
+    const recent = this.recent();
+    const show = Object.keys(SITES).filter((s) => (s === 'recent' ? recent.length : ['7tv', 'twitch', 'kick'].includes(s) || has(s)));
+    const q = this.search.value.trim().toLowerCase();
+    let on = this.on || cfg.emoteTab || '7tv';
+    if (!show.includes(on)) on = '7tv';
+    this.tabs.replaceChildren(...show.map((s) => h('button', { role: 'tab', class: `tray-tab ${s}`, 'aria-selected': !q && s === on,
+      onclick: () => { this.on = cfg.emoteTab = s; this.search.value = ''; save(); this.draw(); } }, SITES[s])));
+    this.list.scrollTop = 0;
+    if (!this.groups) { this.queue = []; this.list.replaceChildren(h('div', { class: 'tray-note' }, 'Loading emotes...')); return; }
+
+    let groups;
+    if (q) {
+      groups = this.groups.map((g) => ({ ...g, title: `${SITES[g.site]}: ${g.title}`, note: null, items: g.items.filter((e) => e.n.toLowerCase().includes(q)) })).filter((g) => g.items.length);
+      for (const g of groups) g.items.sort((a, b) => b.n.toLowerCase().startsWith(q) - a.n.toLowerCase().startsWith(q));
+    } else groups = on === 'recent' ? [{ title: 'Recently used', items: recent }] : this.groups.filter((g) => g.site === on);
+    this.list.replaceChildren(...this.notes(q, on, groups));
+    this.queue = groups.flatMap((g) => (g.items.length ? [{ title: g.title }, ...g.items] : []));
+    this.grid = null;
+    this.more();
+  }
+
+  notes(q, on, groups) {
+    const say = (...x) => h('div', { class: 'tray-note' }, ...x);
+    const settings = (text) => (dock ? `${text} in the Steezorino window` : h('button', { class: 'link', onclick: () => { this.v.closeTray(false); openSettings(); } }, text));
+    if (q) return groups.length ? [] : [say(`No emotes match "${this.search.value.trim()}".`)];
+    const note = (n) => groups.find((g) => g.note === n);
+    if (note('signin')) return [say(settings('Sign in to Twitch'), ' to use Twitch emotes.')];
+    if (note('failed')) return [say(`${SITES[on]} did not send its emote list. Close this and open it again to retry.`)];
+    if (note('scope')) return [say(settings('Allow Twitch emotes'), ' to add the ones you get from subs and follows.')];
+    if (groups.length) {
+      const to = this.v.s.sources.filter((x) => accounts[x.platform]?.name && !this.v.s.noSend.includes(keyOf(x))).map((x) => x.platform);
+      const other = on === 'kick' ? 'twitch' : on === 'twitch' ? 'kick' : null;
+      return other && to.includes(other) ? [say(`${SITES[on]} emotes show up as words on ${SITES[other]}.`)] : [];
+    }
+    if (on === '7tv') return [say('No 7TV emotes are available here right now.')];
+    return [say(`Add a ${SITES[on]} chat to this split to use ${SITES[on]} emotes.`)];
+  }
+
+  // Large channels have a thousand emotes or more, so they are drawn as they
+  // are scrolled to.
+  more() {
+    while (this.queue?.length && this.list.scrollTop + this.list.clientHeight * 2 > this.list.scrollHeight - 200) {
+      for (const x of this.queue.splice(0, 60)) {
+        if (x.title) { this.grid = h('div', { class: 'tray-grid' }); this.list.append(h('h4', {}, x.title), this.grid); continue; }
+        const full = x.u;
+        const img = h('img', { alt: x.n, loading: 'lazy', decoding: 'async', draggable: false, src: S().moving ? full : still(full) });
+        img.addEventListener('error', () => { if (img.src !== full) img.src = full; else img.replaceWith(h('span', { class: 'pick-name' }, x.n)); }, { once: false });
+        this.grid.append(h('button', { class: `pick${x.lock ? ' lock' : ''}`, disabled: x.lock, title: x.lock ? `${x.n}\nSubscribers only` : x.n, 'aria-label': x.n,
+          onclick: () => this.v.insert(x) }, img));
+      }
+    }
   }
 }
 
@@ -880,6 +1040,9 @@ function openSettings() {
     mac ? null : [h('h3', {}, 'When I close the window'),
       check('tray', 'Keep Steezorino running in the system tray (the small icons by the clock)'),
       h('p', {}, 'Your chats and the OBS dock keep going. Click the icon to bring the window back, or right-click it to quit.')],
+    h('h3', {}, 'Typing'),
+    check('spelling', 'Underline misspelled words in red. Right-click one for suggestions', true),
+    check('autofix', 'Also fix common typos by itself as I type. Backspace right after undoes it', true),
     h('h3', {}, 'Highlights'),
     list('highlights', 'Highlight messages with these words, one per line. Your own name is a good start.'),
     list('highlightUsers', 'Highlighted people, one per line, written as platform:name'),
@@ -887,6 +1050,7 @@ function openSettings() {
     h('h3', {}, 'Hide'),
     list('ignoreWords', 'Hide messages with these words, one per line.'),
     list('ignoreUsers', 'Hidden people, one per line, written as platform:name'),
+    dock ? null : [h('h3', {}, 'Updates'), updateBox()],
     h('h3', {}, 'TikTok limit'),
     h('p', {}, 'TikTok chat uses a free service that limits how often you can connect. If Steezorino says you reached the limit, make a free key at ',
       h('button', { class: 'link', onclick: () => api.open('https://www.eulerstream.com') }, 'eulerstream.com'), ' and paste it here.'),
@@ -898,6 +1062,7 @@ function openSettings() {
 
 // Small line icons, drawn on a 16 by 16 grid.
 const LINES = {
+  smile: 'M8 1.8a6.2 6.2 0 1 1 0 12.4A6.2 6.2 0 0 1 8 1.8zM5.3 9.4c1.3 1.8 4.1 1.8 5.4 0M6 6.2v.3M10 6.2v.3',
   copy: 'M6 6h7.500v7.500H6zM10 6V2.500H2.500V10H6',
   done: 'M3 8.500l3.200 3.200L13 4.800',
   show: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
@@ -958,10 +1123,63 @@ function obsSteps(info) {
   h('p', {}, 'Keep Steezorino open while you stream. The dock shows the same tabs as this window. If your address is ever seen by someone else, press the reset button beside it.')];
 }
 
+// "Check for updates" in Settings, with an answer either way.
+let updateReady = null;
+let onProgress = null;
+api.onUpdateProgress?.((p) => onProgress?.(p));
+function updateBox() {
+  const text = h('span', { role: 'status' });
+  const btn = h('button', { class: 'alt-btn' });
+  const bar = h('div', { class: 'progress', hidden: true }, h('i'));
+  const show = (words, label, act, busy = false) => { text.textContent = words; btn.textContent = label; btn.disabled = busy; btn.classList.toggle('main', act === install); btn.onclick = act; bar.hidden = true; };
+  const install = () => api.installUpdate();
+  const ready = (v) => show(`Version ${v} is ready.`, mac ? 'Get the update' : 'Restart to update', install);
+  const look = async () => {
+    show('Checking...', 'Check for updates', null, true);
+    text.classList.add('spin');
+    const started = Date.now();
+    onProgress = (p) => {
+      if (!text.isConnected) return;
+      text.classList.remove('spin');
+      if (p.ready) return ready(p.ready);
+      if (p.error) return show('The download did not finish. Check your internet and try again.', 'Try again', look);
+      show(`Downloading version ${p.version}... ${Math.round(p.percent || 0)}%`, 'Check for updates', null, true);
+      bar.hidden = false;
+      bar.firstElementChild.style.width = `${p.percent || 0}%`;
+    };
+    const r = await api.checkUpdate().catch(() => ({ state: 'failed' }));
+    await new Promise((d) => setTimeout(d, Math.max(0, 600 - (Date.now() - started)))); // long enough to be seen
+    text.classList.remove('spin');
+    if (updateReady) return ready(updateReady);
+    if (r.state === 'current') show(`You're up to date. Version ${version} is the newest.`, 'Check again', look);
+    else if (r.state === 'found') { if (bar.hidden) onProgress({ version: r.version, percent: 0 }); }
+    else if (r.state === 'manual') show(`Version ${version}. This copy was not installed with the installer, so it cannot update itself.`, 'Check again', look);
+    else show('Could not check right now. Check your internet and try again.', 'Try again', look);
+  };
+  if (updateReady) ready(updateReady); else show(`You have version ${version}.`, 'Check for updates', look);
+  return h('div', {}, h('div', { class: 'opt' }, text, btn), bar);
+}
+
 const copyButton = (value) => { const b = h('button', { class: 'alt-btn', onclick: async () => { await api.copy(value); b.textContent = 'Copied'; } }, 'Copy'); return b; };
 
-const signedIn = (p, redraw) => h('div', { class: 'opt' }, h('b', { class: p }, PLATFORMS[p].name), `Signed in as ${accounts[p].name}`,
-  h('button', { class: 'alt-btn', onclick: async () => { await api.logout(p); accounts[p].name = null; redraw(); } }, 'Sign out'));
+function signedIn(p, redraw) {
+  const msg = h('div', { class: 'err', role: 'status' });
+  // Sign-ins from before the emote tray did not ask Twitch for this.
+  const allow = p === 'twitch' && !accounts.twitch.emotes ? h('button', { class: 'main', onclick: async () => {
+    allow.disabled = true;
+    allow.textContent = 'Waiting for your browser';
+    msg.className = 'err';
+    msg.replaceChildren();
+    twitchMsg = msg;
+    const r = await api.login('twitch');
+    if (r.ok) return redraw();
+    allow.disabled = false;
+    allow.textContent = 'Allow Twitch emotes';
+    msg.replaceChildren(r.error);
+  } }, 'Allow Twitch emotes') : null;
+  return h('div', {}, h('div', { class: 'opt' }, h('b', { class: p }, PLATFORMS[p].name), `Signed in as ${accounts[p].name}`, allow,
+    h('button', { class: 'alt-btn', onclick: async () => { await api.logout(p); accounts[p].name = null; redraw(); } }, 'Sign out')), msg);
+}
 
 // One-time setup per platform: what to type on their site, and what to copy back.
 // Each step is [what to do, text to copy (optional), boxes to tick and why (optional)],
@@ -1191,7 +1409,7 @@ window.addEventListener('blur', hideMenu);
 $('#dlg').addEventListener('close', () => api.setupWatch(null));
 document.addEventListener('click', (e) => { if (!$('#menu')?.contains(e.target)) hideMenu(); if (!$('#card')?.contains(e.target)) hideCard(); });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { hideCard(); hideMenu(); }
+  if (e.key === 'Escape') { hideCard(); hideMenu(); for (const v of views) v.closeTray?.(); }
   if (!(e.ctrlKey || (mac && e.metaKey)) || $('#dlg').open) return;
   const all = [...cfg.tabs.map((t) => t.id), 'mentions'];
   if (e.key === 't' && !dock) { e.preventDefault(); addTab(); }
@@ -1201,6 +1419,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '=' || e.key === '+' || e.key === '-') { e.preventDefault(); S().fontSize = Math.min(26, Math.max(11, S().fontSize + (e.key === '-' ? -1 : 1))); save(); applySettings(); }
 }, true);
 function showUpdate(v) {
+  updateReady = v;
   const b = $('#update');
   b.textContent = mac ? 'Get the update' : 'Restart to update';
   b.title = mac ? `Version ${v} is out. Opens the download page.` : `Version ${v} is ready. It also installs by itself when you close Steezorino.`;

@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 // random key, and requests that name another host or come from another page are
 // refused. OBS is given a small file that waits for Steezorino, then opens the
 // page, so it does not matter which of the two starts first.
-const FILES = { '': ['index.html', 'text/html'], 'app.js': ['app.js', 'text/javascript'], 'style.css': ['style.css', 'text/css'], 'dock-api.js': ['dock-api.js', 'text/javascript'] };
+const FILES = { '': ['index.html', 'text/html'], 'app.js': ['app.js', 'text/javascript'], 'style.css': ['style.css', 'text/css'], 'dock-api.js': ['dock-api.js', 'text/javascript'], 'typos.js': ['typos.js', 'text/javascript'] };
 const BEHIND = 4_000_000; // unread bytes after which a stuck dock is dropped; it reloads by itself
 
 export class Dock {

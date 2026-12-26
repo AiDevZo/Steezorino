@@ -74,6 +74,21 @@ export class Emotes {
       || (platform === 'twitch' ? this.twitchGlobal.get(word) : undefined);
   }
 
+  // The same emotes sorted by the site they come from, for the emote tray.
+  groups(platform, room, channel) {
+    const out = [];
+    const add = (map, title) => {
+      for (const site of ['7tv', 'bttv', 'ffz']) {
+        const items = [...(map || [])].filter(([, e]) => e.site === site).map(([n, e]) => ({ n, u: e.url }));
+        if (items.length) out.push({ site, title: title || `${{ '7tv': '7TV', bttv: 'BetterTTV', ffz: 'FrankerFaceZ' }[site]} global`, items });
+      }
+    };
+    add(this.rooms.get(`${platform}:${room}`), channel);
+    add(this.global);
+    if (platform === 'twitch') add(this.twitchGlobal);
+    return out;
+  }
+
   // Names for Tab completion.
   names(platform, room) {
     const maps = [this.rooms.get(`${platform}:${room}`), this.global, platform === 'twitch' ? this.twitchGlobal : null];
@@ -98,18 +113,18 @@ export class Emotes {
 function add7tv(map, list) {
   for (const e of list || []) {
     const host = e.data?.host?.url;
-    if (host) map.set(e.name, { url: `https:${host}/2x.webp`, over: Boolean((e.flags & 1) || (e.data.flags & 256)) });
+    if (host) map.set(e.name, { site: '7tv', url: `https:${host}/2x.webp`, over: Boolean((e.flags & 1) || (e.data.flags & 256)) });
   }
 }
 function addBttv(map, list) {
-  for (const e of list || []) map.set(e.code, { url: `https://cdn.betterttv.net/emote/${e.id}/2x` });
+  for (const e of list || []) map.set(e.code, { site: 'bttv', url: `https://cdn.betterttv.net/emote/${e.id}/2x` });
 }
 function addFfz(map, data, only) {
   for (const [id, set] of Object.entries(data?.sets || {})) {
     if (only && !only.includes(Number(id))) continue;
     for (const e of set.emoticons || []) {
       const u = e.urls?.['2'] || e.urls?.['1'];
-      if (u) map.set(e.name, { url: u.startsWith('//') ? `https:${u}` : u });
+      if (u) map.set(e.name, { site: 'ffz', url: u.startsWith('//') ? `https:${u}` : u });
     }
   }
 }
