@@ -1,9 +1,12 @@
 // The Settings window. Laid out like Chatterino's: pages on the left, search on
 // top, sections on the right. Every change applies at once; Cancel undoes them.
-import { h, $, S, cfg, api, mac, version, save, changed, openDialog, closeDialog, accountsBox, obsSteps, updateBox, restore, lineIcon, eulerRow } from './app.js';
+import { showSettings, h, $, S, cfg, api, mac, version, save, changed, openDialog, closeDialog, accountsBox, obsSteps, updateBox, restore, lineIcon, eulerRow } from './app.js';
 import { TIME_FORMATS, HOTKEYS, hotkey, comboOf, goodCombo, parseLengths, shortLength, points } from './format.js';
 
 let open = 'General';
+let refresh = null;
+// Settings were changed somewhere else, so what is on the page is out of date.
+export const refreshSettings = () => refresh?.();
 
 /* ---------- rows ---------- */
 const row = (label, control, tip) => h('label', { class: 'set choose', title: tip || '' }, h('span', {}, `${label}:`), control);
@@ -136,6 +139,7 @@ const PAGES = {
         box('autorun', mac ? 'Start with your Mac' : 'Start with Windows', 'Opens Steezorino when your computer starts.', (on) => api.autorun(on)),
         mac ? null : box('tray', 'Keep running in the system tray when closed', 'Your chats and the OBS dock keep going. Click the icon by the clock to bring the window back.'),
         box('tabLive', 'Mark tabs with live channels', 'Shows a red dot on a tab when one of its channels is live. Twitch needs you to be signed in for this.'),
+        box('settingsWindow', 'Open settings in its own window', 'Lets you watch the chat change while you choose.', (on) => { if (on && !document.body.classList.contains('settings-win')) { closeDialog(); showSettings('General'); } }),
         box('light', 'Light mode for slower computers', 'Uses still emotes and keeps fewer old messages.')],
       ['Chat',
         pick('pauseHover', 'Pause on mouse hover', [[0, 'Disabled'], [0.5, '0.5s'], [1, '1s'], [2, '2s'], [5, '5s'], [-1, 'Indefinite']]),
@@ -315,4 +319,5 @@ export function openSettings(page) {
   d.onkeydown = (e) => { if ((e.ctrlKey || (mac && e.metaKey)) && e.key.toLowerCase() === 'f') { e.preventDefault(); find.focus(); find.select(); } };
   draw();
   body.focus();
+  refresh = () => { if (!body.isConnected) return; const at = body.scrollTop; draw(); body.scrollTop = at; };
 }

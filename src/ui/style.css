@@ -2,7 +2,7 @@
   --bg: #191919; --bar: #1b1b1f; --line: #2b2b31; --hover: #26262a; --field: #0e0e10; --alt: #1f1f21;
   --raised: #25252b; --edge: #45454e; --btn: #3a3a42; --head: #26262b; --head-on: #3c3c43; --thumb: #4a4a54;
   --text: #e9e9ec; --dim: #9a9aa5; --accent: #ffb224; --accent-2: #ffc252; --on-accent: #1a1200; --bad: #ff6b6b; --ok: #46c26a; --link: #7db7ff;
-  --hl: #4a1d22; --ev: #26221a; --gift: #1c2a1f; --first: #243122; --note: #123658; --sub: #5c3773; --sub-kick: #1c5214; --rule: #3c3c3c; --said: #8c7f7f; --said-sub: #a89ba6; --said-kick: #a3b39d;
+  --hl: #4a1d22; --ev: #26221a; --gift: #1c2a1f; --first: #40370f; --shout: #54470f; --note: #123658; --sub: #5c3773; --sub-kick: #1c5214; --rule: #3c3c3c; --said: #8c7f7f; --said-sub: #a89ba6; --said-kick: #a3b39d;
   --twitch: #b48cff; --kick: #53fc18; --youtube: #ff6257; --tiktok: #35e4e0;
   --chat: 16px; --font: "Arial", "Segoe UI", system-ui, sans-serif; --weight: 400; --emote: 1; --lines: 3; --last-line: 2px solid #7f2026; --overlay: .4;
   color-scheme: dark;
@@ -12,7 +12,7 @@
   --bg: #f4f4f6; --bar: #e8e8ec; --line: #d0d0d7; --hover: #e4e4ea; --field: #fff; --alt: #ebebef;
   --raised: #fff; --edge: #b9b9c3; --btn: #c4c4cd; --head: #dedee4; --head-on: #c9c9d2; --thumb: #a9a9b4;
   --text: #17171a; --dim: #5d5d68; --accent: #b36b00; --accent-2: #935700; --on-accent: #fff; --bad: #c4232c; --ok: #1f8a43; --link: #0b62c4;
-  --hl: #ffd6d9; --ev: #f6ecd2; --gift: #dcf2e1; --first: #dff1e0; --note: #cfe3f7; --sub: #e3cdf3; --sub-kick: #c4efb5; --rule: #dcdce2; --said: #6b6262; --said-sub: #5f4f69; --said-kick: #3f5a37;
+  --hl: #ffd6d9; --ev: #f6ecd2; --gift: #dcf2e1; --first: #fbf3c4; --shout: #f7e795; --note: #cfe3f7; --sub: #e3cdf3; --sub-kick: #c4efb5; --rule: #dcdce2; --said: #6b6262; --said-sub: #5f4f69; --said-kick: #3f5a37;
   --twitch: #6b3fc4; --kick: #1f7a05; --youtube: #c22a20; --tiktok: #07787a;
   color-scheme: light;
 }
@@ -94,7 +94,7 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .logbox { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
 .log { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; padding: 4px 0; font-family: var(--font); font-size: var(--chat); font-weight: var(--weight); line-height: 1.45; overflow-anchor: none; }
 .marks { position: absolute; inset: 0 0 0 auto; width: 10px; pointer-events: none; }
-.marks i { position: absolute; right: 2px; width: 6px; height: 3px; background: #487f3f; }
+.marks i { position: absolute; right: 2px; width: 6px; height: 3px; background: #e6c200; }
 .marks .hl { background: #e5484d; } .marks .ev { background: #c466ff; } .marks .green { background: #53fc18; } .marks .raid { background: #0082ff; }
 .no-marks .marks { display: none; }
 .log::-webkit-scrollbar { width: 10px; }
@@ -128,12 +128,15 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .last-line .m.seen { border-bottom: var(--last-line); }
 .clip .m:not(.whole) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
 .m.first { background: var(--first) !important; }
-.m.notice, .m.raid { background: var(--note) !important; }
+.m.ev.raid { background: var(--note) !important; }
+.m.ev.notice { background: var(--shout) !important; }
 .m .time { color: var(--dim); font-size: .84em; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .no-time .time { display: none; }
 .m .tag { display: inline-block; width: 2.3em; font-size: .78em; font-weight: 700; }
 .m .plat { width: 1.2em; height: 1.2em; object-fit: contain; vertical-align: -.22em; margin-right: 6px; }
 .badge { width: 1.25em; height: 1.25em; vertical-align: -.24em; margin-right: 4px; border-radius: 3px; object-fit: contain; }
+/* Text that runs the other way cannot turn its neighbours around. */
+.name, .body, .said, .reply, .at { unicode-bidi: isolate; }
 .name { font-weight: 700; padding: 0; border-radius: 2px; text-align: left; }
 .name:hover { text-decoration: underline; }
 .m a { color: var(--link); }
@@ -465,3 +468,20 @@ dialog.wide .found { max-height: none; height: calc(100% - 90px); }
 @container (max-width: 760px) { .send .ghost .wide, .wide { display: none; } .send .narrow, .narrow { display: inline; } .chips:has(.chip + .chip) .on-air { display: none; } }
 @container (max-width: 480px) { .chips:has(.chip + .chip) ~ .modes { display: none; } }
 @container (max-width: 640px) { .chips:has(.chip:nth-child(3)) ~ .modes { display: none; } }
+
+/* The Settings window: the pages fill it. */
+.settings-win > header, .settings-win > #mid { display: none; }
+.settings-win dialog.wide { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; }
+.settings-win .shut { display: none; }
+.settings-win .settings > .line { margin-right: 0; }
+
+/* How a clip is going, with its link when it is made */
+.clip-card { position: fixed; top: 70px; right: 12px; z-index: 30; width: min(340px, calc(100vw - 24px)); padding: 12px 14px 14px; background: var(--raised); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 28px #0009; }
+.clip-card p { margin: 6px 0; } .clip-card input { width: 100%; margin: 4px 0; }
+.clip-card .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.clip-card .btns button { padding: 6px 12px; }
+.clip-top { display: flex; align-items: center; gap: 7px; } .clip-top .plat { width: 15px; height: 15px; } .clip-top .x { opacity: 1; }
+.overlay .clip-card { display: none; }
+
+.clip-card .err p { color: var(--dim); }
+.send .narrow .plat { display: block; width: 20px; height: 20px; object-fit: contain; }

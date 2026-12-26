@@ -66,7 +66,7 @@ export class Commands {
     const cmd = parseCommand(text);
     if (!cmd) throw new Error('That is not a command.');
     const me = this.accounts.secrets.get(c.platform);
-    if (!me?.token) throw new Error('Sign in first, in Settings.');
+    if (!me?.token) throw Object.assign(new Error('Sign in first, in Settings.'), { settings: true });
     const channel = c.platform === 'twitch' ? c.meta?.roomId : c.meta?.userId;
     if (!channel) throw new Error('Not connected to this channel yet.');
     const ctx = { ...cmd, c, me, channel: String(channel) };
@@ -94,6 +94,18 @@ export class Commands {
     const u = (await this.tw('users', { login: name.toLowerCase() }, null, 'GET')).data?.[0];
     if (!u?.id) throw new Error(`Twitch has nobody called "${name}".`);
     return { id: u.id, name: u.display_name || name };
+  }
+
+  // Twitch makes clips in the background and says nothing when one fails, so
+  // this looks until it is there. Usually that takes a few seconds.
+  async clipReady(id, tries = 8, every = 2500) {
+    if (!/^[\w-]{3,120}$/.test(id || '')) return false;
+    for (let i = 0; i < tries; i++) {
+      await new Promise((r) => setTimeout(r, every));
+      const r = await this.accounts.authed('twitch', `${this.ep.twitchApi}/helix/clips?${new URLSearchParams({ id })}`, null, 'GET').catch(() => null);
+      if (r?.ok && r.body.data?.some((c) => c.id === id)) return true;
+    }
+    return false;
   }
 
   /* Kick */
@@ -253,7 +265,7 @@ const TWITCH = {
     if (r.status === 401 || r.status === 403) throw new Error('This streamer does not let you make clips.');
     const c = r.body.data?.[0];
     if (!r.ok || !/^[\w-]{3,120}$/.test(c?.id || '')) throw new Error(r.body.message || `error ${r.status}`);
-    return { text: 'Clip created.', links: [['Edit clip', /^https:\/\/([\w-]+\.)*twitch\.tv\//.test(c.edit_url || '') ? c.edit_url : `https://clips.twitch.tv/${c.id}`]], copy: `https://clips.twitch.tv/${c.id}` };
+    return { text: 'Clip created.', links: [['Edit clip', /^https:\/\/([\w-]+\.)*twitch\.tv\//.test(c.edit_url || '') ? c.edit_url : `https://clips.twitch.tv/${c.id}`]], copy: `https://clips.twitch.tv/${c.id}`, clip: c.id };
   },
   async commercial(x) {
     const length = x.rest ? seconds(x.rest) : 30;

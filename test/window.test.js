@@ -5,7 +5,8 @@ import { formatTime, uptime, HOTKEYS, comboOf, goodCombo, compileFilter, parseLe
 import { kickLive, hasStreaming } from '../src/main/live.js';
 import { kickModes } from '../src/main/connectors/kick.js';
 import { twitchModes } from '../src/main/connectors/twitch.js';
-import { shortTime } from '../src/main/connectors/base.js';
+import { shortTime, pacer } from '../src/main/connectors/base.js';
+import { Hub } from '../src/main/hub.js';
 
 test('splits: place, order, repair', () => {
   const one = tidy(null, ['a', 'b']);
@@ -59,4 +60,31 @@ test('room modes and live state', () => {
   assert.equal(kickLive(null)?.live ?? false, false);
   assert.equal(hasStreaming('"obs64.exe","1"'), true);
   assert.equal(hasStreaming('"chrome.exe","1"'), false);
+});
+test('connections are spread out, and ones no longer wanted take no turn', async () => {
+  let now = 0; const later = []; const done = [];
+  const pace = pacer({ twitch: [3, 1000] }, () => now, (fn, ms) => { later.push([now + ms, fn]); return 1; });
+  const old = new Set();
+  for (let i = 0; i < 8; i++) pace('twitch', () => !old.has(i)).then(() => done.push(i));
+  pace('youtube').then(() => done.push('yt'));
+  await null; await null;
+  assert.deepEqual(done, [0, 1, 2, 'yt']);
+  old.add(3); old.add(4);
+  now = 1000; later.shift()[1](); await null; await null;
+  assert.deepEqual(done.slice(4), [3, 4, 5, 6, 7]); // 3 and 4 only give up
+});
+test('a busy chat does not push out a quiet one, and order stays', () => {
+  const hub = new Hub({}, () => {});
+  for (const k of ['a', 'b']) hub.live.set(k, { stop() {} });
+  const say = (key, i) => hub.push('message', { key, id: `${key}${i}`, user: { id: '1' }, ts: i });
+  for (let i = 0; i < 5; i++) say('a', i);
+  for (let r = 0; r < 6; r++) { for (let i = 0; i < 1000; i++) say('b', r * 1000 + i); hub.flush(); }
+  clearTimeout(hub.timer);
+  assert.equal(hub.messages('a').length, 5);
+  assert.ok(hub.messages('b').length <= 900);
+  const all = hub.replay();
+  assert.equal(all.filter((x) => x.data.key === 'a').length, 5);
+  assert.equal(all.at(-1).data.id, 'b5999');
+  assert.ok(hub.replay({ room: 100 }).length <= 100);
+  assert.deepEqual([...new Set(hub.replay({ keys: new Set(['a']) }).map((x) => x.data.key))], ['a']);
 });

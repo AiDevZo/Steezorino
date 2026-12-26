@@ -5,10 +5,10 @@ const OFFLINE_MS = 3 * 60_000;
 // TikTok has no public chat feed. This uses the tiktok-live-connector library,
 // which relies on Euler Stream's free signing service to open the connection.
 export class TikTokConnector extends Connector {
-  async connect() {
+  async connect(me) {
     this.status('connecting');
     const lib = await this.ctx.tiktok();
-    if (this.stopped) return;
+    if (this.old(me)) return;
     const key = this.ctx.eulerKey();
     const conn = new lib.TikTokLiveConnection(this.channel, { ...(key ? { apiKey: key } : {}), processInitialData: true, enableExtendedGiftInfo: false });
     this.conn = conn;

@@ -2,27 +2,31 @@ import { TwitchConnector } from './connectors/twitch.js';
 import { KickConnector } from './connectors/kick.js';
 import { YouTubeConnector } from './connectors/youtube.js';
 import { TikTokConnector } from './connectors/tiktok.js';
+import { pacer } from './connectors/base.js';
 
 const TYPES = { twitch: TwitchConnector, kick: KickConnector, youtube: YouTubeConnector, tiktok: TikTokConnector };
 
-const RECENT = 1200; // updates a reopened window or dock is given
+const RECENT = 1200; // updates a reopened window or dock is given, over all chats
+const SHARE = 150; // each chat keeps at least this many of its own
 const FLUSH = 50;
 const BURST = 1500; // most messages passed on at once; more could never be read
 
 // Keeps exactly one connection per channel, however many splits show it.
 export class Hub {
   constructor(ctx, send) {
-    this.ctx = ctx;
+    // Twitch lets 20 chats be joined in 10 seconds. Kick has no stated limit.
+    this.ctx = { ...ctx, pace: ctx.pace || pacer({ twitch: [18, 10_500], kick: [18, 5000] }) };
     this.send = send;
     this.live = new Map();
     this.queue = [];
-    this.recent = [];
+    this.recent = new Map(); // chat key -> its latest updates, so a busy chat cannot push out a quiet one
+    this.count = 0;
     this.sentAt = 0;
   }
 
   setSources(list) {
     const want = new Map(list.map((s) => [`${s.platform}:${s.channel}`, s]));
-    for (const [key, c] of this.live) if (!want.has(key)) { c.stop(); this.live.delete(key); this.recent = this.recent.filter((x) => x.data.key !== key); }
+    for (const [key, c] of this.live) if (!want.has(key)) { c.stop(); this.live.delete(key); this.recent.delete(key); }
     for (const [key, s] of want) {
       const Type = TYPES[s.platform];
       if (this.live.has(key) || !Type) continue;
@@ -46,16 +50,29 @@ export class Hub {
     this.queue = [];
     let extra = batch.length - BURST;
     if (extra > 0) batch = batch.filter((x) => x.type !== 'message' || extra-- <= 0);
-    for (const x of batch) if (x.type === 'message' || x.type === 'remove') this.recent.push(x);
-    if (this.recent.length > RECENT * 1.5) this.recent = this.recent.slice(-RECENT);
+    const most = Math.max(SHARE, Math.ceil(RECENT / (this.live.size || 1)));
+    for (const x of batch) {
+      if (x.type !== 'message' && x.type !== 'remove') continue;
+      const { key } = x.data;
+      if (!this.live.has(key)) continue;
+      let list = this.recent.get(key);
+      if (!list) this.recent.set(key, list = []);
+      list.push({ ...x, n: this.count++ });
+      if (list.length > most * 1.5) list.splice(0, list.length - most);
+    }
     this.send(batch);
   }
 
   // What a window or dock that opens late needs to catch up.
-  replay() {
-    return [...this.recent.map((x) => (x.type === 'message' ? { type: 'message', data: { ...x.data, replay: true } } : x)),
-      ...this.pins().map((data) => ({ type: 'pin', data })),
-      ...[...this.live.values()].filter((c) => c.room).map((c) => ({ type: 'room', data: { key: c.key, modes: c.room } }))];
+  // keys: only these chats. room: about how many updates there is room for.
+  replay({ keys, room = Infinity } = {}) {
+    const mine = (key) => !keys || keys.has(key);
+    const lists = [...this.recent].filter(([key]) => mine(key)).map(([, list]) => list);
+    const each = Math.max(10, Math.floor(room / (lists.length || 1)));
+    const all = lists.flatMap((list) => (list.length > each ? list.slice(-each) : list)).sort((a, b) => a.n - b.n);
+    return [...all.map(({ type, data }) => ({ type, data: type === 'message' ? { ...data, replay: true } : data })),
+      ...this.pins().filter((p) => mine(p.key)).map((data) => ({ type: 'pin', data })),
+      ...[...this.live.values()].filter((c) => c.room && mine(c.key)).map((c) => ({ type: 'room', data: { key: c.key, modes: c.room } }))];
   }
 
   statuses() { return [...this.live.values()].map((c) => c.last).filter(Boolean); }
@@ -63,8 +80,7 @@ export class Hub {
   // A chat's latest messages that are still up, oldest first.
   messages(key) {
     let list = [];
-    for (const { type, data: d } of this.recent) {
-      if (d.key !== key) continue;
+    for (const { type, data: d } of this.recent.get(key) || []) {
       if (type === 'message') list.push(d);
       else list = list.filter((m) => (d.id ? m.id !== d.id : d.userId ? m.user?.id !== d.userId : false));
     }

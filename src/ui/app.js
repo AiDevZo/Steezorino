@@ -1,12 +1,14 @@
 import { fixTypo } from './typos.js';
-import { openSettings } from './settings.js';
+import { openSettings, refreshSettings } from './settings.js';
 import { tidy, place as arrange, order, sideOf, neighbour } from './layout.js';
 import { formatTime, uptime, comboOf, hotkey, HOTKEYS, compileFilter, rank, expandCommand, longLength, shortLength, parseLengths, roomText } from './format.js';
 
-// A split in its own window ('window', or 'overlay' for one to see through).
+// A split in its own window ('window', or 'overlay' for one to see through), the
+// emote picker in one ('emotes'), or Settings ('settings').
 const popup = new URLSearchParams(location.search).get('popup');
 const quiet = async () => {};
-const api = popup ? { ...window.api, setSources: window.api.statuses, saveConfig: quiet, onTop: quiet, tray: quiet, theme: quiet, zoom: popup === 'overlay' ? quiet : window.api.zoom, setupWatch: quiet } : window.api;
+const settingsWin = popup === 'settings';
+const api = settingsWin ? { ...window.api, saveConfig: () => window.api.saveSettings(cfg.settings), setSources: async () => [], onTop: quiet, tray: quiet } : popup ? { ...window.api, setSources: window.api.statuses, saveConfig: quiet, onTop: quiet, tray: quiet, theme: quiet, zoom: popup === 'overlay' ? quiet : window.api.zoom, setupWatch: quiet } : window.api;
 const dock = Boolean(api.dock || popup); // shows the main window's chats, changes nothing there
 const PLATFORMS = {
   twitch: { name: 'Twitch', tag: 'TW', icon: 'https://www.twitch.tv/favicon.ico', hint: 'channel name or link', max: 500 },
@@ -54,7 +56,7 @@ const defaults = {
   headUptime: false, headViewers: false, headCategory: false, headTitle: false, badgesOff: [], readable: true, comma: true, boldNames: true, colorNames: true, linksDouble: false,
   // The other pages
   nicknames: [], commands: [], filters: [], hotkeys: {}, timeouts: [1, 10, 60, 1440, 10080], notifyLive: [], notifySound: false,
-  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, highlightsTab: false, history: false, historyAsked: false,
+  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, highlightsTab: false, history: false, historyAsked: false,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 // Saved settings over the defaults. A setting damaged by hand goes back to its default.
@@ -93,8 +95,35 @@ const tab = () => cfg.tabs.find((t) => t.id === cfg.active);
 const S = () => cfg.settings;
 
 let own = null; // the one tab of a pop-out window
+// The Settings window: only the Settings pages, filling the window.
+function initSettings(got) {
+  accounts = got.accounts;
+  cfg = got.config || { tabs: [blankTab('Tab 1')], settings: {} };
+  cfg.settings = withDefaults(cfg.settings);
+  ({ mac, version, hasEulerKey } = got);
+  document.body.classList.add('settings-win');
+  document.title = 'Steezorino Settings';
+  api.onUpdateReady((v) => { updateReady = v; });
+  if (got.updateReady) updateReady = got.updateReady;
+  api.onAccounts((a) => { accounts = a; });
+  applySettings();
+  openSettings(got.page || 'General');
+  $('#dlg').addEventListener('close', () => api.popupClose());
+  api.onSettingsPage((page) => openSettings(page || 'General'));
+  api.onSettings(({ settings }) => {
+    const next = withDefaults(settings);
+    if (JSON.stringify(next) === JSON.stringify(cfg.settings)) return;
+    cfg.settings = next;
+    applySettings();
+    refreshSettings();
+  });
+}
+// Opens Settings here, or in its window if that is what was chosen.
+function showSettings(page) { if (S().settingsWindow && !settingsWin) api.openSettings(page); else openSettings(page); }
+
 async function init() {
   const got = await api.init();
+  if (settingsWin) return initSettings(got);
   accounts = got.accounts;
   cfg = got.config || { tabs: [blankTab('Tab 1')], settings: {} };
   // Tabs from before 1.9 do not say who named them. Anything but the old
@@ -114,6 +143,14 @@ async function init() {
   hasEulerKey = got.hasEulerKey;
   if (dock) { document.body.classList.add('dock'); api.onConfig(follow); }
   if (popup) drawFrame(got);
+  api.onSettings?.(({ settings, rev }) => {
+    if (dock) return;
+    cfg.settings = withDefaults(settings);
+    cfg.rev = rev;
+    applySettings();
+    clearTimeout(redraw);
+    redraw = setTimeout(render, 120);
+  });
   api.onEmotePick?.(({ split, item }) => (views.find((v) => v.s?.id === split) || theView())?.insert?.(item));
   api.onLive((l) => { onAir = l; drawTabs(); for (const v of views) v.drawLive?.(); });
   api.onStreaming((on) => { streaming = on; for (const v of views) v.drawLive?.(); });
@@ -198,7 +235,7 @@ function drawFrame({ locked }) {
 }
 // A change made in Settings: saved, applied, and drawn a moment later.
 let redraw;
-function changed() { save(); applySettings(); clearTimeout(redraw); redraw = setTimeout(render, 120); }
+function changed() { save(); applySettings(); if (settingsWin) return; clearTimeout(redraw); redraw = setTimeout(render, 120); }
 function restore(old) { const run = S().autorun; cfg.settings = old; if (run !== old.autorun) api.autorun(old.autorun); changed(); }
 
 // The tabs sit at the top, at the bottom, or in a column on either side.
@@ -214,7 +251,9 @@ let statusTurn = 0;
 const statusTold = new Map(); // chat key -> the turn in which it last changed
 async function syncSources() {
   if (!dock && !popup && nameTabs()) { save(); drawTabs(); }
-  const all = new Map(cfg.tabs.flatMap((t) => t.splits.flatMap((s) => s.sources)).map((s) => [keyOf(s), s]));
+  // The tab on screen connects first.
+  const tabs = [...cfg.tabs].sort((a, b) => (b.id === cfg.active) - (a.id === cfg.active));
+  const all = new Map(tabs.flatMap((t) => t.splits.flatMap((s) => s.sources)).map((s) => [keyOf(s), s]));
   for (const k of [...history.keys(), ...status.keys()]) if (!all.has(k)) { history.delete(k); status.delete(k); statusTold.delete(k); }
   for (const k of [...pins.keys()]) if (!all.has(k)) pins.delete(k);
   // The answer can be older than news that came in while waiting for it.
@@ -726,7 +765,7 @@ class Log {
     const all = this.el.querySelectorAll('.m.hl, .m.first, .m.ev');
     const total = this.el.scrollHeight;
     if (!all.length || S().hideMarks) { if (this.marks.childElementCount) this.marks.replaceChildren(); return; }
-    this.marks.replaceChildren(...[...all].map((m) => { const i = h('i', { class: m.classList.contains('hl') ? 'hl' : m.classList.contains('first') ? 'first' : m.classList.contains('streak') || m.classList.contains('raid') || m.classList.contains('notice') ? 'raid' : m.classList.contains('kick') ? 'ev green' : 'ev' }); i.style.top = `${(m.offsetTop / total) * 100}%`; return i; }));
+    this.marks.replaceChildren(...[...all].map((m) => { const i = h('i', { class: m.classList.contains('hl') ? 'hl' : m.classList.contains('first') || m.classList.contains('notice') ? 'first' : m.classList.contains('streak') || m.classList.contains('raid') ? 'raid' : m.classList.contains('kick') ? 'ev green' : 'ev' }); i.style.top = `${(m.offsetTop / total) * 100}%`; return i; }));
   }
 
   // A burst of loading emotes needs one adjustment per frame, not one each.
@@ -924,7 +963,7 @@ function drawMentions(host) {
   const el = h('section', { class: 'split mentions' });
   host.append(el);
   el.append(h('div', { class: 'head' }, h('span', { class: 'title' }, 'Highlights'), h('span', { class: 'grow' }),
-    dock ? null : h('button', { class: 'ghost', onclick: () => openSettings('Highlights') }, 'Edit highlight words')));
+    dock ? null : h('button', { class: 'ghost', onclick: () => showSettings('Highlights') }, 'Edit highlight words')));
   const log = new Log(el, () => mentions);
   const start = () => (mentions.length ? log.reset(mentions)
     : log.el.append(h('div', { class: 'm sys' }, 'Messages that contain your highlight words, or come from people you highlight, collect here.')));
@@ -1014,6 +1053,66 @@ function clipThat(e) {
   if (list.length === 1) return v.clip(list[0]);
   showMenu(e, list.map((x) => [`Clip ${label(x)} on ${PLATFORMS[x.platform].name}`, () => v.clip(x)]));
 }
+// A small box that says how the clip is going, and has its link once it is made.
+let clipBox = null;
+function clipCard(src, ...kids) {
+  const el = h('div', { class: 'clip-card', role: 'status' }, h('div', { class: 'clip-top' }, platformMark(src, ''), h('b', {}, label(src)), h('span', { class: 'grow' }),
+    h('button', { class: 'x', title: 'Close', 'aria-label': 'Close', onclick: () => el.remove() }, '×')), ...kids);
+  clipBox?.remove();
+  clipBox = el;
+  document.body.append(el);
+  return el;
+}
+let clipping = false;
+async function makeClip(src, title = '') {
+  if (src.platform === 'kick') {
+    openChannel(src);
+    clipCard(src, h('p', {}, h('b', {}, 'Your browser opened the stream on Kick.')), h('p', {}, 'Press C there to make the clip. Kick does not let other apps do it.'));
+    return { ok: true };
+  }
+  if (clipping) return { ok: false };
+  clipping = true;
+  try {
+    clipCard(src, h('p', { class: 'spin' }, 'Making your clip...'));
+    const r = await api.command(keyOf(src), `/clip ${title}`.trim()).catch(() => ({ ok: false, error: 'It did not go through. Try again.' }));
+    if (!r.ok) clipFailed(src, title, r); else clipMade(src, r);
+    return r;
+  } finally { clipping = false; }
+}
+function clipFailed(src, title, r) {
+  const again = h('button', { class: 'alt-btn', onclick: () => makeClip(src, title) }, 'Try again');
+  if (!r.settings) return clipCard(src, h('p', {}, h('b', {}, 'No clip was made.')), h('p', {}, r.error), h('div', { class: 'btns' }, again));
+  // Not signed in, or Twitch was never asked for clips.
+  if (dock) return clipCard(src, h('p', {}, h('b', {}, 'No clip was made.')), h('p', {}, 'Sign in to Twitch and allow commands in the Steezorino window first.'));
+  if (!accounts.twitch?.name) return clipCard(src, h('p', {}, h('b', {}, 'Sign in to Twitch to make clips.')), h('div', { class: 'btns' }, h('button', { class: 'main', onclick: () => { clipBox?.remove(); showSettings('Accounts'); } }, 'Sign in')));
+  const msg = h('div', { class: 'err' });
+  const go = h('button', { class: 'main', onclick: async () => {
+    go.disabled = true;
+    go.textContent = 'Waiting for your browser';
+    msg.replaceChildren();
+    twitchMsg = msg;
+    const done = await api.login('twitch').catch((e) => ({ ok: false, error: e.message }));
+    if (done.ok) { if (msg.isConnected) makeClip(src, title); return; }
+    go.disabled = false;
+    go.textContent = 'Allow clips';
+    msg.replaceChildren(done.error);
+  } }, 'Allow clips');
+  clipCard(src, h('p', {}, h('b', {}, 'Twitch needs your OK first.')), h('p', {}, 'You only do this once. Your browser opens, you approve it, and the clip is made.'), h('div', { class: 'btns' }, go), msg);
+}
+function clipMade(src, r) {
+  const url = r.copy;
+  const edit = r.links?.[0]?.[1];
+  const how = h('p', { class: 'dim spin' }, 'Twitch is finishing the video. This takes a few seconds.');
+  const link = h('input', { type: 'text', readOnly: true, value: url, 'aria-label': 'Clip link', onfocus: (e) => e.target.select() });
+  const copy = h('button', { class: 'main', onclick: async () => { await api.copy(url); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy link'; }, 1800); } }, 'Copy link');
+  const el = clipCard(src, h('p', {}, h('b', {}, 'Clip made!')), link, h('div', { class: 'btns' }, copy,
+    edit && h('button', { class: 'alt-btn', onclick: () => api.open(edit) }, 'Edit clip'), h('button', { class: 'alt-btn', onclick: () => api.open(url) }, 'Watch')), how);
+  api.clipReady?.(r.clip).catch(() => false).then((ready) => {
+    if (!el.isConnected) return;
+    how.classList.remove('spin');
+    how.textContent = ready === true ? 'Ready to watch and share.' : 'Twitch has not finished it yet. If the link stays empty, make the clip again.';
+  });
+}
 let lastView = null; // the split used last
 const theView = () => views.find((x) => x.el?.contains(document.activeElement)) || views.find((x) => x.el?.matches(':hover')) || views.find((x) => x === lastView) || views[0];
 
@@ -1098,7 +1197,7 @@ class SplitView {
     this.shield = h('button', { class: 'icon small', hidden: true, 'aria-pressed': false, title: 'Moderation mode', 'aria-label': 'Moderation mode', onclick: () => this.setModMode(!s.modMode) }, lineIcon('shield')),
     h('button', { class: 'icon small dots', title: 'Options for this split', 'aria-label': 'Options for this split', 'aria-haspopup': 'menu', onclick: (e) => { e.stopPropagation(); this.openMenu(e); } }, lineIcon('dots')),
     dock ? null : h('button', { class: 'icon small add', title: tipFor('newSplit', 'Add a split'), 'aria-label': 'Add a split', onclick: () => addSplit(s.id, 'right') }, '+'));
-    head.addEventListener('contextmenu', (e) => { if (!e.target.closest('.chip')) { e.preventDefault(); this.openMenu(e); } });
+    head.addEventListener('contextmenu', (e) => { if (!e.target.closest('.chip')) { e.preventDefault(); e.stopPropagation(); this.openMenu(e, true); } });
     this.info = h('div', { class: 'infos' });
     this.notes = h('div', { class: 'notes' });
     this.finder = h('div', { class: 'find', hidden: true });
@@ -1158,7 +1257,8 @@ class SplitView {
   }
 
   /* The menu behind the three dots */
-  openMenu(e) {
+  // adds: the chats that can be added come first, for a right-click on the bar.
+  openMenu(e, adds) {
     const s = this.s;
     const main = s.sources.filter((x) => x.platform === 'twitch' || x.platform === 'kick');
     const name = (x) => `${PLATFORMS[x.platform].name}: ${label(x)}`;
@@ -1171,7 +1271,9 @@ class SplitView {
     };
     const mine = !dock;
     showMenu(e, [
+      ...(adds ? this.addItems() : []),
       mine && ['Change channel', () => editSplit(s), { key: 'change' }],
+      mine && !adds && ['Add a chat', null, { sub: this.addItems().slice(0, -1) }],
       mine && ['Close', () => this.close(), { key: 'closeSplit' }],
       popup && ['Close', () => api.popupClose()],
       '-',
@@ -1213,11 +1315,7 @@ class SplitView {
     const r = await api.popup({ name: this.s.title, splits: [structuredClone(this.s)] }, overlay ? 'overlay' : 'window');
     if (!r.ok) this.say(r.error);
   }
-  clip(src) {
-    if (src.platform !== 'kick') return this.command(src, '/clip');
-    openChannel(src);
-    this.say(`Kick: ${label(src)} is open in your browser. Press C there to make the clip.`);
-  }
+  clip(src, title = '') { return makeClip(src, title); }
   reconnect() { for (const x of this.s.sources) api.reconnect(keyOf(x)); }
   // own: the emotes the user has from subs. Otherwise the channels' emotes.
   async reload(own) {
@@ -1326,6 +1424,7 @@ class SplitView {
     const p = PLATFORMS[src.platform].name;
     const off = this.s.hidden.includes(key);
     showMenu(e, [
+      ...this.addItems(),
       dock ? null : [`Close ${p} chat (${label(src)})`, () => this.removeSource(src)],
       [off ? 'Show in this feed' : 'Hide from this feed', () => { this.s.hidden = off ? this.s.hidden.filter((k) => k !== key) : [...this.s.hidden, key]; save(); this.drawStatus(); this.drawPins(); this.refill(); }],
       ['Reconnect', () => api.reconnect(key)],
@@ -1333,6 +1432,13 @@ class SplitView {
     ].filter(Boolean));
   }
 
+  // "Add his YouTube chat": the platforms this split does not show yet.
+  addItems() {
+    if (dock) return [];
+    const have = new Set(this.s.sources.map((x) => x.platform));
+    const rest = Object.keys(PLATFORMS).filter((p) => !have.has(p));
+    return [...rest.map((p) => [`Add ${PLATFORMS[p].name} chat`, () => addChat(this.s, p)]), ['Add another channel', () => editSplit(this.s)], '-'];
+  }
   removeSource(src) {
     const key = keyOf(src);
     this.s.sources = this.s.sources.filter((x) => keyOf(x) !== key);
@@ -1408,10 +1514,10 @@ class SplitView {
       this.wait = h('span', { class: 'count wait-for', hidden: true, title: 'Until you can write again' });
       kids.push(this.input, this.wait, this.count, h('button', { class: 'emo-btn', title: 'Emotes', 'aria-label': 'Emotes', 'aria-expanded': Boolean(this.tray), onclick: () => (this.tray ? this.closeTray() : this.openTray()) }, lineIcon('smile')));
     } else if (this.s.sources.some((x) => accounts[x.platform])) {
-      kids.push(dock ? h('span', { class: 'hint' }, 'To send messages, sign in from the Steezorino window.') : h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: () => openSettings('Accounts') }, 'Sign in to Twitch or Kick'), ' to send messages.'));
+      kids.push(dock ? h('span', { class: 'hint' }, 'To send messages, sign in from the Steezorino window.') : h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: () => showSettings('Accounts') }, 'Sign in to Twitch or Kick'), ' to send messages.'));
     } else kids.push(h('span', { class: 'hint' }, 'Reply on the platform:'));
     for (const src of pages) {
-      kids.push(h('button', { class: 'ghost', title: `Reply on ${PLATFORMS[src.platform].name}: opens its chat in your browser`, 'aria-label': `Reply on ${PLATFORMS[src.platform].name}`, onclick: () => openPage(src) }, h('span', { class: 'wide' }, `Reply on ${PLATFORMS[src.platform].name}`), h('span', { class: `narrow ${src.platform}` }, PLATFORMS[src.platform].tag)));
+      kids.push(h('button', { class: 'ghost', title: `Reply on ${PLATFORMS[src.platform].name}: opens its chat in your browser`, 'aria-label': `Reply on ${PLATFORMS[src.platform].name}`, onclick: () => openPage(src) }, h('span', { class: 'wide' }, `Reply on ${PLATFORMS[src.platform].name}`), h('span', { class: 'narrow' }, platformMark(src, ''))));
     }
     this.send.replaceChildren(...kids);
     if (old && this.input) { this.input.value = old.value; if (old.focus) this.input.focus(); this.input.setSelectionRange(old.at, old.at); }
@@ -1559,9 +1665,10 @@ class SplitView {
 
   // Runs a slash command on one platform and says what came of it.
   async command(src, text) {
+    if (src.platform === 'twitch' && /^\/(create)?clip(\s|$)/i.test(text)) return this.clip(src, text.replace(/^\/\w+\s*/, ''));
     const r = await api.command(keyOf(src), text).catch(() => ({ ok: false, error: 'It did not go through. Try again.' }));
     const name = PLATFORMS[src.platform].name;
-    const link = r.settings && !dock ? h('button', { class: 'link', onclick: () => openSettings('Accounts') }, 'Open Settings')
+    const link = r.settings && !dock ? h('button', { class: 'link', onclick: () => showSettings('Accounts') }, 'Open Settings')
       : r.page ? h('button', { class: 'link', onclick: () => api.open(`https://kick.com/popout/${src.channel}/chat`) }, 'Open Kick chat') : null;
     const more = [link, r.stream && h('button', { class: 'link', onclick: () => openChannel(src) }, 'Open stream'), ...(r.links || []).map(([t, url]) => h('button', { class: 'link', onclick: () => api.open(url) }, t)),
       r.copy && h('button', { class: 'link', onclick: async (e) => { const b = e.currentTarget; await api.copy(r.copy); b.textContent = 'Copied'; } }, 'Copy link')].filter(Boolean);
@@ -1855,7 +1962,7 @@ class Tray {
 
   notes(q, on, groups) {
     const say = (...x) => h('div', { class: 'tray-note' }, ...x);
-    const settings = (text) => (dock ? `${text} in the Steezorino window` : h('button', { class: 'link', onclick: () => { this.v.closeTray(false); openSettings('Accounts'); } }, text));
+    const settings = (text) => (dock ? `${text} in the Steezorino window` : h('button', { class: 'link', onclick: () => { this.v.closeTray(false); showSettings('Accounts'); } }, text));
     if (q) return groups.length ? [] : [say(`No emotes match "${this.search.value.trim()}".`)];
     const out = [];
     const note = (n) => groups.find((g) => g.note === n);
@@ -2028,12 +2135,34 @@ function openDialog(...kids) {
   return d;
 }
 const closeDialog = () => $('#dlg').close();
-function editSplit(s) { openDialog(h('h2', {}, 'Change channel'), h('p', {}, 'Separate two channels on one platform with a comma.'), channelForm(s, 'Save', closeDialog)); }
+function editSplit(s) { openDialog(h('h2', {}, 'Change or add channels'), h('p', {}, 'Separate two channels on one platform with a comma.'), channelForm(s, 'Save', closeDialog)); }
+// Adds one more platform to a split. The streamer's name is filled in, because
+// most use the same one everywhere.
+function addChat(split, p) {
+  const { name, hint } = PLATFORMS[p];
+  const from = split.sources.find((x) => !/^(video:|UC[\w-]{22}$)/.test(x.channel));
+  const guess = from ? from.as || from.channel : '';
+  const input = h('input', { type: 'text', value: guess, placeholder: hint, 'aria-label': `${name} channel`, spellcheck: false, autocomplete: 'off', maxLength: 200 });
+  const err = h('div', { class: 'err', role: 'alert' });
+  const add = async (e) => {
+    e.preventDefault();
+    const channel = await api.normalize(p, input.value);
+    if (!channel) { err.textContent = `That is not a ${name} channel name or link.`; input.focus(); return; }
+    const src = { platform: p, channel, ...written(input.value.trim(), channel) };
+    if (!split.sources.some((x) => keyOf(x) === keyOf(src))) split.sources.push(src);
+    closeDialog();
+    save(); render(); syncSources();
+  };
+  openDialog(h('h2', {}, `Add ${name} chat`), h('p', {}, guess ? `Is it the same name on ${name}? If not, type the right one or paste a link.` : `Type the ${name} name or paste a link.`),
+    h('form', { onsubmit: add }, input, err, h('div', { class: 'btns' }, h('button', { class: 'main', type: 'submit' }, 'Add chat'), h('button', { class: 'alt-btn', type: 'button', onclick: closeDialog }, 'Cancel'))));
+  input.focus();
+  input.select();
+}
 function pickFilter(s) {
   const set = (id) => { s.filter = id; save(); render(); };
   openDialog(h('h2', {}, 'Set filters'), h('p', {}, S().filters.length ? 'Choose which messages this split shows.' : 'A filter makes a split show only some messages, like the ones from mods. Make one first.'),
     S().filters.length ? h('div', { class: 'choices' }, [{ id: '', name: 'All messages' }, ...S().filters].map((f) => h('label', { class: 'opt' }, h('input', { type: 'radio', name: 'filter', checked: (s.filter || '') === f.id, onchange: () => set(f.id) }), f.name || 'Unnamed'))) : null,
-    h('div', { class: 'btns' }, h('button', { class: 'main', onclick: closeDialog }, 'Ok'), h('button', { class: 'alt-btn', onclick: () => openSettings('Filters') }, S().filters.length ? 'Edit filters' : 'Make a filter')));
+    h('div', { class: 'btns' }, h('button', { class: 'main', onclick: closeDialog }, 'Ok'), h('button', { class: 'alt-btn', onclick: () => showSettings('Filters') }, S().filters.length ? 'Edit filters' : 'Make a filter')));
 }
 function infoBox(title, text, show) { openDialog(h('h2', {}, title), h('p', {}, text), show ? h('div', { class: `example ${show}`, 'aria-hidden': 'true' }, h('div', {}, 'test1'), h('div', { class: 'here' }, 'test2', SIDES.map(([x]) => h('b', { class: x }, '+')), lineIcon('move'))) : null, h('div', { class: 'btns' }, h('button', { class: 'main', autofocus: true, onclick: closeDialog }, 'Ok'))); }
 function confirmBox(title, text, ok, fn) {
@@ -2363,7 +2492,7 @@ function showCard(m, e) {
       i.failed && 'Details are not available right now.',
     ];
     facts.replaceChildren(...rows.filter(Boolean).map((t) => h('div', {}, t)));
-    if (i.needSignIn && !dock) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { hideCard(); openSettings('Accounts'); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
+    if (i.needSignIn && !dock) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { hideCard(); showSettings('Accounts'); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
   };
 
   const notes = h('textarea', { placeholder: 'Only you can see this', 'aria-label': `Notes about ${u.name}`, value: cfg.notes?.[key] || '', maxLength: 1000,
@@ -2550,7 +2679,7 @@ document.addEventListener('keydown', (e) => {
     newTab: !dock && addTab, closeTab: !dock && (() => tab() && closeTab(tab())), nextTab: () => step(1), lastTab: () => step(-1), newSplit: !dock && (() => addSplit()), reopen: !dock && reopen, switcher: !dock && quickSwitch, searchAll: searchAll,
     tabs: !dock && (() => { S().hideTabs = !S().hideTabs; save(); applySettings(); }), popupTab: !dock && (() => popTab()),
     left: () => go('left'), right: () => go('right'), above: () => go('above'), below: () => go('below'), zoomReset: !dock && (() => zoom(0)),
-    search: () => v?.find?.(), emotes: () => { if (v?.tray) v.closeTray(); else if (v?.input) v.openTray(); }, settings: !dock && (() => openSettings()),
+    search: () => v?.find?.(), emotes: () => { if (v?.tray) v.closeTray(); else if (v?.input) v.openTray(); }, settings: !dock && (() => showSettings()),
     bigger: () => zoom(1), smaller: () => zoom(-1),
   }[id];
   if (!run) return;
@@ -2569,10 +2698,10 @@ $('#update').onclick = () => api.installUpdate();
 addTabBtn.onclick = addTab;
 $('#add-split').onclick = () => addSplit();
 $('#clip').onclick = clipThat;
-$('#who').onclick = () => openSettings('Accounts');
-$('#settings').onclick = () => openSettings('General');
+$('#who').onclick = () => showSettings('Accounts');
+$('#settings').onclick = () => showSettings('General');
 $('#pin').onclick = () => { S().onTop = !S().onTop; save(); applySettings(); };
 
-export { popup, h, $, S, cfg, api, mac, version, save, changed, restore, openDialog, closeDialog, accountsBox, eulerRow, obsSteps, updateBox, lineIcon };
+export { showSettings, popup, h, $, S, cfg, api, mac, version, save, changed, restore, openDialog, closeDialog, accountsBox, eulerRow, obsSteps, updateBox, lineIcon };
 
 init();

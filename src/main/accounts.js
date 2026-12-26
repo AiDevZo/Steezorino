@@ -82,7 +82,8 @@ export class Accounts {
     const state = crypto.randomBytes(16).toString('hex');
     const code = await new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
-        const u = new URL(req.url, KICK_REDIRECT);
+        let u;
+        try { u = new URL(req.url, KICK_REDIRECT); } catch { res.writeHead(400).end(); return; }
         if (u.pathname !== '/callback') { res.writeHead(404).end(); return; }
         const good = u.searchParams.get('state') === state && u.searchParams.get('code');
         res.writeHead(good ? 200 : 400, { 'content-type': 'text/html; charset=utf-8', connection: 'close' });

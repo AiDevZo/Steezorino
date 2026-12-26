@@ -1,12 +1,9 @@
 ### What's new
 
-- New settings laid out like Chatterino's: fonts, themes, tab places, nicknames, your own commands, highlights, ignores, filters, hotkeys, live notifications and more
-- A ⋮ menu on every split: pop-outs, a see-through overlay, search, filters, open the stream, clip, reload emotes, moderation mode, subscribe, notify when live
-- **Clip that** in the top bar. It clips on Twitch, and opens the stream on Kick
-- Subs show in purple on Twitch and green on Kick, watch streaks in blue, with colored marks beside the scrollbar
-- Chatterino's shortcuts, like Ctrl+T, Ctrl+W and Ctrl+F. Hold Ctrl+Alt to add or move splits in any direction
-- Tabs stack in rows when the window is narrow. New ones take the streamer's name, and names you typed stay
-- A new emote picker with Subs, Channel, Global and Emojis
-- Older messages show grayed out. For Twitch you are asked once first
-- Timeouts and bans show in chat, and those messages turn gray
-- The Highlights tab is now off. Turn it on in Settings, Highlights
+- **Clip that** now shows a small box with the link to copy, plus Edit clip and Watch. It also asks Twitch for permission right there the first time
+- Settings can open in its own window, so you can watch the chat change. Tick "Open settings in its own window" in Settings
+- Right-click the bar with the channel name to add the streamer's Kick, YouTube or TikTok chat to the same feed
+- First-time messages and announcements are yellow, so green is only for Kick
+- Fixed with many tabs open: quiet chats lost their messages after sitting in the tray, some chats could connect twice, and connections could stay open after closing a tab
+- Chats waiting their turn to connect no longer show a green dot
+- Safer: web pages Steezorino opens for sign-in checks cannot use your camera or location, or download files, and two outside libraries were updated

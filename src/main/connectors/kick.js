@@ -6,15 +6,15 @@ const FALLBACK = { key: '34bf7a0ff419a2a775b9', cluster: 'us2' };
 
 // Reads chat from the same public socket the Kick website uses.
 export class KickConnector extends Connector {
-  async connect() {
+  async connect(me) {
     this.status('connecting');
-    const info = await this.lookup();
-    if (this.stopped || !info) return;
+    const info = await this.lookup(me);
+    if (this.old(me) || !info) return;
     this.meta = info;
     if (this.modesNow) this.setRoom(this.modesNow);
     this.ctx.emotes.loadKick(info.userId);
     const url = await this.socketUrl();
-    if (this.stopped) return;
+    if (this.old(me)) return;
     let lastSeen = Date.now();
     this.sock = openSocket(this.ctx, url, {
       onText: (text) => { lastSeen = Date.now(); this.handle(text); },
@@ -51,14 +51,16 @@ export class KickConnector extends Connector {
   }
 
   // Kick needs a room number. It is remembered in case a later lookup fails.
-  async lookup() {
+  async lookup(me) {
     const saved = this.ctx.cache.get(`kick:${this.channel}`);
     const url = `${this.ctx.endpoints.kickSite}/api/v2/channels/${encodeURIComponent(this.channel)}`;
     const res = await this.ctx.fetch(url, { headers: { accept: 'application/json' } }).catch((e) => { if (saved) return null; throw e; });
+    if (this.old(me)) return null;
     if (res?.status === 404) { this.status('error', `Kick has no channel called "${this.channel}".`); return null; }
     let data = res?.ok ? await res.json().catch(() => null) : null;
     if (!data?.chatroom?.id && saved) return saved;
     if (!data?.chatroom?.id) data = await this.ctx.browserJson(url, false);
+    if (this.old(me)) return null;
     if (!data?.chatroom?.id) {
       this.status('error', 'Kick wants to check that you are a person before it shares this channel.', { action: 'kick-check' });
       return null;
@@ -113,7 +115,10 @@ export class KickConnector extends Connector {
   async userCheck() {
     const url = `${this.ctx.endpoints.kickSite}/api/v2/channels/${encodeURIComponent(this.channel)}`;
     const data = await this.ctx.browserJson(url, true);
-    if (data?.chatroom?.id) { this.remember(data); this.reconnectNow(); }
+    if (!data?.chatroom?.id) return false;
+    this.remember(data);
+    this.reconnectNow();
+    return true;
   }
 
   handle(text) {

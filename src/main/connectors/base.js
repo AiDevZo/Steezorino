@@ -16,14 +16,20 @@ export class Connector {
 
   start() { this.run(); }
 
+  // Only the latest run counts. One that is still waiting for an answer when a
+  // new one starts gives up, so a chat never ends up connected twice.
   async run() {
     if (this.stopped) return;
+    const me = this.turn = {};
+    if (this.last?.state !== 'connecting') this.status('connecting');
     try {
-      await this.connect();
+      await this.ctx.pace?.(this.platform, () => !this.old(me));
+      if (!this.old(me)) await this.connect(me);
     } catch (err) {
-      if (!this.stopped) this.retry(err?.message || String(err), err?.retryMs);
+      if (!this.old(me)) this.retry(err?.message || String(err), err?.retryMs);
     }
   }
+  old(me) { return this.stopped || this.turn !== me; }
 
   retry(detail, ms) {
     if (this.stopped || this.retryTimer) return;
@@ -132,6 +138,28 @@ export class Connector {
   }
 
   cleanup() {}
+}
+
+// Lets a number of connections through at once and spreads out the rest, so
+// opening the app with dozens of chats does not look like an attack.
+// limits: { platform: [most, milliseconds] }. still(): is it worth waiting for?
+export function pacer(limits, now = Date.now, later = setTimeout) {
+  const lines = {};
+  const pump = (what) => {
+    const [most, span] = limits[what];
+    const line = lines[what];
+    line.timer = null;
+    line.queue = line.queue.filter((x) => x.still() || x.go());
+    line.past = line.past.filter((t) => now() - t < span);
+    while (line.queue.length && line.past.length < most) { line.past.push(now()); line.queue.shift().go(); }
+    if (line.queue.length) line.timer = later(() => pump(what), Math.max(20, line.past[0] + span - now()));
+  };
+  return (what, still = () => true) => new Promise((go) => {
+    if (!limits[what]) return go();
+    const line = lines[what] ??= { past: [], queue: [], timer: null };
+    line.queue.push({ go, still });
+    if (!line.timer) pump(what);
+  });
 }
 
 // Opens a socket whose handlers go quiet as soon as it is replaced or closed.

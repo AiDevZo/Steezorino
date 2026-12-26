@@ -2,8 +2,8 @@
 // has no frame, shows the desktop or a game through it, and stays on top. When
 // locked, clicks go to whatever is behind it.
 export class Popups {
-  constructor({ BrowserWindow, config, preload, ui, changed, trouble }) {
-    Object.assign(this, { BrowserWindow, config, preload, ui, changed, trouble });
+  constructor({ BrowserWindow, config, preload, ui, changed, textMenu, trouble }) {
+    Object.assign(this, { BrowserWindow, config, preload, ui, changed, textMenu, trouble });
     this.all = new Map(); // id -> { win, tab, overlay, locked }
   }
 
@@ -39,6 +39,7 @@ export class Popups {
     win.on('closed', () => { if (this.quitting) return; this.all.delete(id); this.save(); this.changed(); });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
+    win.webContents.on('context-menu', (_e, x) => this.textMenu?.(win, x));
     let crashes = 0;
     win.webContents.on('render-process-gone', (_e, d) => {
       if (this.quitting || d.reason === 'clean-exit') return;

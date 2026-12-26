@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session, clipboard, powerMonitor, Tray, Notification, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session, clipboard, powerMonitor, Tray, Notification, nativeTheme, screen } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,8 +58,13 @@ let popups;
 let mainSources = []; // the chats in the main window's tabs
 // What the OBS dock and pop-out windows may ask for. Sign-in, setup and settings
 // stay in the main window.
-const SHARED = new Set(['emote-about', 'emote-names', 'emote-list', 'emotes-reload', 'person', 'send', 'command', 'moderate', 'can-mod', 'pin', 'reconnect', 'kick-check', 'open', 'copy']);
+const SHARED = new Set(['emote-about', 'emote-names', 'emote-list', 'emotes-reload', 'person', 'send', 'command', 'clip-ready', 'moderate', 'can-mod', 'pin', 'reconnect', 'kick-check', 'open', 'copy']);
 const POPUP_ONLY = new Set(['init', 'statuses', 'streamlink', 'overlay-lock', 'overlay-size', 'popup-close', 'emote-pick']);
+// What the Settings window may ask for, when it is a window of its own.
+const SETTINGS = new Set(['settings:save', 'popup-close', 'theme', 'autorun', 'open-data', 'clear-cache', 'obs', 'obs-reset', 'open', 'copy', 'euler-key', 'setup-watch', 'setup-paste', 'setup-reset', 'login', 'login-cancel', 'logout', 'update-install', 'update-check']);
+let settingsWin = null;
+let settingsPage = '';
+const toSettings = (name, data) => { if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send(name, data); };
 let streaming = false; // a streaming program is running
 // What the user chose in Settings. Kept by the window, read here.
 const opt = () => config?.get('ui')?.settings || {};
@@ -67,6 +72,14 @@ const opt = () => config?.get('ui')?.settings || {};
 if (process.platform === 'win32') app.setAppUserModelId('app.steezorino.desktop'); // the name on notifications
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', showWindow);
+// Pages get no permissions and cannot download anything. The one exception is
+// listing this computer's fonts, for Settings.
+app.on('session-created', (s) => {
+  const fonts = (w, p) => p === 'local-fonts' && Boolean(w) && [win, settingsWin].some((x) => x && !x.isDestroyed() && x.webContents === w);
+  s.setPermissionRequestHandler((w, p, cb) => cb(fonts(w, p)));
+  s.setPermissionCheckHandler((w, p) => fonts(w, p));
+  s.on('will-download', (e) => e.preventDefault());
+});
 app.on('window-all-closed', () => { if (!resting) app.quit(); });
 
 // One bad message or a failed request must not take the app down. Problems are
@@ -100,6 +113,7 @@ app.whenReady().then(() => {
   const fetch = (url, opts) => net.fetch(url, { signal: AbortSignal.timeout(20_000), ...opts });
   const send = (channel, data) => {
     if (win && !win.isDestroyed()) win.webContents.send(channel, data);
+    if (channel !== 'chat' && channel !== 'live') toSettings(channel, data);
     if (channel === 'chat' || channel === 'accounts' || channel === 'live') { dock?.push(channel, data); popups?.send(channel, data); }
   };
   const emotes = new Emotes(fetch, emoteOff);
@@ -121,9 +135,6 @@ app.whenReady().then(() => {
 
   // A Mac needs its menu bar for copy, paste and quit to work.
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }] }]) : null);
-  // Nothing is allowed except listing the fonts on this computer, for Settings.
-  session.defaultSession.setPermissionRequestHandler((w, p, cb) => cb(p === 'local-fonts' && w === win?.webContents));
-  session.defaultSession.setPermissionCheckHandler((w, p) => p === 'local-fonts' && w === win?.webContents);
   live = new Live({
     fetch, endpoints, accounts, every: dev?.liveEvery, open: () => [...hub.live.values()],
     watch: () => (Array.isArray(opt().notifyLive) ? opt().notifyLive.filter((k) => /^(twitch|kick):./.test(k)).slice(0, 200) : []),
@@ -138,10 +149,10 @@ app.whenReady().then(() => {
     send('setup-code', { platform: p, kind });
   };
   const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
-  const calls = registerIpc(emotes, watcher, people, gotCode, picker);
+  const calls = registerIpc(emotes, watcher, people, gotCode, picker, send);
   dock = new Dock({
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
-    replay: () => hub.replay(),
+    replay: () => hub.replay({ room: 1200 }),
     call: (fn, args) => {
       if (fn === 'init') return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all() };
       if (fn === 'statuses') return hub.statuses();
@@ -151,7 +162,7 @@ app.whenReady().then(() => {
   });
   dock.start();
   nativeTheme.themeSource = themeOf(opt().theme);
-  popups = new Popups({ BrowserWindow, config, preload: path.join(here, '../preload.cjs'), ui: UI, changed: applySources, trouble: (t) => note('popup', t) });
+  popups = new Popups({ BrowserWindow, config, preload: path.join(here, '../preload.cjs'), ui: UI, changed: applySources, textMenu, trouble: (t) => note('popup', t) });
   createWindow();
   live.start();
   popups.restore();
@@ -184,7 +195,7 @@ function createWindow() {
   win.on('closed', () => { if (!resting && !quitting) app.quit(); }); // pop-outs go with it
   win.on('query-session-end', () => { quitting = true; }); // Windows is shutting down
   recover();
-  win.webContents.on('context-menu', (_e, p) => textMenu(p));
+  win.webContents.on('context-menu', (_e, p) => textMenu(win, p));
   const save = () => { if (win && !win.isMinimized() && !win.isMaximized()) config.set('bounds', win.getBounds()); };
   win.on('resized', save);
   win.on('moved', save);
@@ -211,8 +222,8 @@ function recover() {
 }
 
 // Right-click in a text box: spelling suggestions first, then the usual.
-function textMenu(p) {
-  const wc = win.webContents;
+function textMenu(w, p) {
+  const wc = w.webContents;
   const items = [];
   if (p.isEditable && p.misspelledWord) {
     for (const word of p.dictionarySuggestions.slice(0, 5)) items.push({ label: word, click: () => wc.replaceMisspelling(word) });
@@ -222,7 +233,7 @@ function textMenu(p) {
   const can = p.editFlags;
   if (p.isEditable) items.push({ role: 'cut', enabled: can.canCut }, { role: 'copy', enabled: can.canCopy }, { role: 'paste', enabled: can.canPaste }, { role: 'selectAll', enabled: can.canSelectAll });
   else if (p.selectionText.trim()) items.push({ role: 'copy' });
-  if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: w });
 }
 
 // A window left in the tray still takes memory, so after a minute it is put
@@ -318,15 +329,77 @@ function openUrl(url) {
   try { if (['https:', 'http:'].includes(new URL(url).protocol)) shell.openExternal(url); } catch {}
 }
 
-function registerIpc(emotes, watcher, people, gotCode, picker) {
+// Settings in a window of its own, beside the chat, so changes can be seen as
+// they are made.
+function openSettingsWindow(page) {
+  settingsPage = typeof page === 'string' ? page : '';
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    toSettings('settings-page', settingsPage);
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.focus();
+    return;
+  }
+  const w = settingsWin = new BrowserWindow({
+    ...settingsPlace(), minWidth: 360, minHeight: 320, title: 'Steezorino Settings', show: false, alwaysOnTop: Boolean(opt().onTop), autoHideMenuBar: true,
+    backgroundColor: ['Light', 'White'].includes(opt().theme) ? '#e8e8ec' : '#1b1b1f',
+    webPreferences: { preload: path.join(here, '../preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  w.once('ready-to-show', () => w.show());
+  const keep = () => { if (!w.isDestroyed() && !w.isMinimized() && !w.isMaximized()) config.set('settingsBounds', w.getBounds()); };
+  w.on('resized', keep);
+  w.on('moved', keep);
+  w.on('closed', () => { if (settingsWin === w) settingsWin = null; });
+  w.webContents.on('render-process-gone', (_e, d) => { if (quitting || d.reason === 'clean-exit') return; note('settings', `${d.reason} (${d.exitCode})`); if (!w.isDestroyed()) w.destroy(); });
+  w.webContents.on('context-menu', (_e, p) => textMenu(w, p));
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  w.loadFile(UI, { query: { popup: 'settings' } });
+}
+// Where it was last time, if that is still on a screen. Otherwise beside the
+// chat, on whichever side has room.
+function settingsPlace() {
+  const old = config.get('settingsBounds');
+  if (old && [old.x, old.y, old.width, old.height].every(Number.isFinite)) {
+    const a = screen.getDisplayMatching(old).workArea;
+    if (old.x < a.x + a.width - 80 && old.x + old.width > a.x + 80 && old.y >= a.y - 10 && old.y < a.y + a.height - 60) return old;
+  }
+  const size = { width: 820, height: 680 };
+  if (!win || win.isDestroyed()) return size;
+  const b = win.getBounds();
+  const a = screen.getDisplayMatching(b).workArea;
+  size.width = Math.min(size.width, a.width);
+  size.height = Math.min(size.height, a.height);
+  const right = a.x + a.width - (b.x + b.width);
+  const left = b.x - a.x;
+  const x = right >= left ? Math.min(b.x + b.width, a.x + a.width - size.width) : Math.max(a.x, b.x - size.width);
+  return { ...size, x: Math.round(x), y: Math.round(Math.max(a.y, Math.min(b.y, a.y + a.height - size.height))) };
+}
+
+function registerIpc(emotes, watcher, people, gotCode, picker, send) {
   const calls = {};
+  // Settings can be changed in two windows. Each change made in the Settings
+  // window counts up, and an older copy from the main window does not undo it.
+  let rev = config.get('ui')?.rev || 0;
+  const commit = (ui) => {
+    const before = JSON.stringify([opt().notifyLive, opt().streamerMode]);
+    config.set('ui', ui);
+    dock.push('config', ui);
+    popups.send('config', ui);
+    if (before !== JSON.stringify([opt().notifyLive, opt().streamerMode])) { live.soon(); watchStreaming(); }
+  };
   const handle = (name, fn) => {
     calls[name] = fn;
     ipcMain.handle(name, (e, ...args) => {
       if (win && !win.isDestroyed() && e.senderFrame === win.webContents.mainFrame) return fn(...args);
+      if (settingsWin && !settingsWin.isDestroyed() && e.senderFrame === settingsWin.webContents.mainFrame) {
+        if (name === 'init') return { ...start(), page: settingsPage };
+        if (name === 'popup-close') return settingsWin.close();
+        if (SETTINGS.has(name)) return fn(...args);
+        throw new Error('blocked');
+      }
       const p = popups?.of(e.sender);
       if (!p || e.senderFrame !== p.win.webContents.mainFrame || !(SHARED.has(name) || POPUP_ONLY.has(name))) throw new Error('blocked');
-      if (name === 'init') return { config: config.get('ui') || null, tab: p.tab, locked: p.locked, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all(), streaming, recent: hub.replay() };
+      if (name === 'init') return { config: config.get('ui') || null, tab: p.tab, locked: p.locked, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all(), streaming, recent: hub.replay({ keys: new Set(p.tab.splits.flatMap((s) => s.sources.map((x) => `${x.platform}:${x.channel}`))) }) };
       if (name === 'overlay-lock') return popups.lock(p, true);
       if (name === 'overlay-size') return popups.size(p, ...args);
       if (name === 'popup-close') return p.win.close();
@@ -337,16 +410,20 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
   // Errors come back as plain text the window can show.
   const attempt = async (fn) => { try { await fn(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } };
 
-  handle('init', () => ({
-    config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin', live: live.all(), streaming, recent: hub.replay(),
-  }));
+  const start = () => ({ config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin', live: live.all(), streaming });
+  handle('init', () => ({ ...start(), recent: hub.replay() }));
   handle('config:save', (ui) => {
-    const before = JSON.stringify([opt().notifyLive, opt().streamerMode]);
-    config.set('ui', ui);
-    dock.push('config', ui);
-    popups.send('config', ui);
-    if (before !== JSON.stringify([opt().notifyLive, opt().streamerMode])) { live.soon(); watchStreaming(); }
+    if (!ui || typeof ui !== 'object') return;
+    if ((ui.rev || 0) < rev) ui = { ...ui, rev, settings: config.get('ui').settings };
+    commit(ui);
+    toSettings('settings', { settings: ui.settings });
   });
+  handle('settings:save', (settings) => {
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return;
+    commit({ ...config.get('ui'), settings, rev: ++rev });
+    if (win && !win.isDestroyed()) win.webContents.send('settings', { settings, rev });
+  });
+  handle('settings-open', (page) => openSettingsWindow(page));
   handle('theme', (t) => { nativeTheme.themeSource = themeOf(t); });
   handle('autorun', (on) => { if (app.isPackaged && !dev) app.setLoginItemSettings({ openAtLogin: Boolean(on) }); });
   handle('open-data', () => { shell.openPath(app.getPath('userData')); });
@@ -371,13 +448,17 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
     return { ok: true };
   });
   handle('reconnect', (key) => hub.reconnect(key));
-  handle('kick-check', (key) => hub.get(key)?.userCheck?.());
+  handle('kick-check', async (key) => {
+    if (!await hub.get(key)?.userCheck?.()) return;
+    // Passing the check once is enough for every Kick chat.
+    for (const c of hub.live.values()) if (c.platform === 'kick' && c.last?.action === 'kick-check') c.reconnectNow();
+  });
   handle('update-install', installUpdate);
   handle('update-check', () => (updateReady ? { state: 'found', version: updateReady } : updates.check()));
   handle('open', (url) => openUrl(url));
   handle('tray', (on) => setTray(Boolean(on) && process.platform !== 'darwin'));
   handle('wake', () => hub.wake());
-  handle('on-top', (v) => win.setAlwaysOnTop(Boolean(v)));
+  handle('on-top', (v) => { win.setAlwaysOnTop(Boolean(v)); if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(Boolean(v)); });
   handle('euler-key', (v) => { secrets.set('euler', String(v || '').trim()); hub.reconnectPlatform('tiktok'); });
   handle('setup-watch', (p) => (p ? watcher.start(p) : watcher.stop()));
   handle('setup-paste', (p, kind, v) => { const hit = clipboardCode(p, v); if (hit?.kind !== kind) return false; gotCode(p, hit); return true; });
@@ -392,7 +473,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
     return c ? emotes.names(c.platform, c.platform === 'twitch' ? c.meta.roomId : c.meta.userId) : [];
   });
   handle('login', (p) => attempt(() => (p === 'twitch'
-    ? accounts.loginTwitch((code) => win.webContents.send('twitch-code', code))
+    ? accounts.loginTwitch((code) => send('twitch-code', code))
     : accounts.loginKick())));
   handle('login-cancel', (p) => accounts.cancel(p));
   handle('logout', (p) => accounts.logout(p));
@@ -409,12 +490,13 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
     if (!['delete', 'timeout', 'ban', 'unban'].includes(action)) throw new Error('Unknown action.');
     return accounts.moderate(c.platform, c.meta, action, what || {});
   }));
+  handle('clip-ready', (id) => commands.clipReady(String(id || ''), dev ? 4 : 8, dev ? 300 : 2500));
   handle('command', async (key, text) => {
     const c = hub.get(key);
     if (!c) return { ok: false, error: 'This channel is not open.' };
     try {
       const r = await commands.run(c, String(text).slice(0, 600));
-      return typeof r === 'string' ? { ok: true, done: r } : { ok: true, done: r.text, links: r.links, copy: r.copy };
+      return typeof r === 'string' ? { ok: true, done: r } : { ok: true, done: r.text, links: r.links, copy: r.copy, clip: r.clip };
     } catch (e) { return { ok: false, error: e.message, settings: e.settings, page: e.page, stream: e.stream }; }
   });
   handle('send', (key, text, picked, replyTo) => attempt(() => {
@@ -430,8 +512,21 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
 }
 
 // Loads a JSON address in a real browser window. With show = true the user can
-// see it, and complete the site's own check if there is one.
+// see it, and complete the site's own check if there is one. Hidden ones take
+// turns, and when one is turned away the others do not try for a minute.
+let hiddenTurn = Promise.resolve();
+let turnedAway = 0;
 function browserJson(url, show) {
+  if (show) return browserPage(url, true).then((data) => { if (data) turnedAway = 0; return data; });
+  hiddenTurn = hiddenTurn.then(async () => {
+    if (Date.now() - turnedAway < 60_000) return null;
+    const data = await browserPage(url, false);
+    if (!data) turnedAway = Date.now();
+    return data;
+  });
+  return hiddenTurn;
+}
+function browserPage(url, show) {
   return new Promise((resolve) => {
     const w = new BrowserWindow({
       show, width: 520, height: 640, parent: show ? win : undefined, title: 'Kick check', autoHideMenuBar: true,
@@ -447,6 +542,9 @@ function browserJson(url, show) {
     }, 500);
     const limit = setTimeout(() => finish(null), show ? 180_000 : 9000);
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const stay = (e, to) => { try { if (new URL(to).origin === new URL(url).origin) return; } catch {} e.preventDefault(); };
+    w.webContents.on('will-navigate', stay);
+    w.webContents.on('will-redirect', stay);
     w.on('closed', () => finish(null));
     w.loadURL(url).catch(() => {});
   });
