@@ -1295,7 +1295,7 @@ function updateBox() {
   const text = h('span', { role: 'status' });
   const btn = h('button', { class: 'alt-btn' });
   const bar = h('div', { class: 'progress', hidden: true }, h('i'));
-  const show = (words, label, act, busy = false) => { text.textContent = words; btn.textContent = label; btn.disabled = busy; btn.classList.toggle('main', act === install); btn.onclick = act; bar.hidden = true; };
+  const show = (words, label, act, busy = false) => { text.textContent = words; btn.textContent = label; btn.disabled = busy; btn.className = act === install ? 'main' : 'alt-btn'; btn.onclick = act; bar.hidden = true; };
   const install = () => api.installUpdate();
   const ready = (v) => show(`Version ${v} is ready.`, mac ? 'Get the update' : 'Restart to update', install);
   const look = async () => {
