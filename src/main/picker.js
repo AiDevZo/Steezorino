@@ -4,7 +4,7 @@ const FRESH = 10 * 60_000;
 const soon = (p, ms) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
 
 // Everything the emote tray can offer for one open chat, in groups:
-// { site, title, note?, items: [{ n: name, u: picture, id?: Kick's number, lock? }] }
+// { site, tab, title, note?, items: [{ n: name, u: picture, id?: Kick's number, lock? }] }
 export class Picker {
   // open(): Kick channels in the user's tabs. added(): ones they added for their emotes.
   constructor({ fetch, endpoints, accounts, emotes, browserJson, open = () => [], added = () => [] }) { Object.assign(this, { fetch, ep: endpoints, accounts, emotes, browserJson, open, added, known: new Map() }); }
@@ -15,7 +15,7 @@ export class Picker {
     if (!room) return [];
     // The third-party sites usually finished long ago. A slow one does not hold up the tray.
     await soon(Promise.all([this.emotes.loadGlobals(), c.platform === 'twitch' ? this.emotes.loadTwitch(room) : this.emotes.loadKick(room)]), 5000);
-    const own = await (c.platform === 'twitch' ? this.twitch(c, room) : this.kick(c, room)).catch(() => [{ site: c.platform, title: c.channel, items: [], note: 'failed' }]);
+    const own = await (c.platform === 'twitch' ? this.twitch(c, room) : this.kick(c, room)).catch(() => [{ site: c.platform, tab: c.platform === 'kick' ? 'channel' : 'subs', title: c.channel, items: [], note: 'failed' }]);
     return [...this.emotes.groups(c.platform, room, c.channel), ...own].filter((g) => g.items.length || g.note || g.hint);
   }
 
@@ -29,6 +29,11 @@ export class Picker {
     return data;
   }
 
+  // Lists to ask for again: one channel's, or everything the user may use.
+  forget(platform, channel) {
+    for (const k of this.known.keys()) if (channel ? k === `kick:${channel}` || k.startsWith('emotes:') : k.startsWith(platform === 'twitch' ? 'twitch' : 'kick')) this.known.delete(k);
+  }
+
   async helix(path) {
     const r = await this.accounts.authed('twitch', `${this.ep.twitchApi}/helix/${path}`, null, 'GET');
     if (!r.ok) throw new Error(`error ${r.status}`);
@@ -37,10 +42,10 @@ export class Picker {
 
   async twitch(c, room) {
     const me = this.accounts.summary().twitch;
-    if (!me.name) return [{ site: 'twitch', title: c.channel, items: [], note: 'signin' }];
+    if (!me.name) return [{ site: 'twitch', tab: 'subs', title: c.channel, items: [], note: 'signin' }];
     const pic = (e) => ({ n: e.name, u: `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(e.id)}/default/dark/2.0` });
-    const globals = async () => ({ site: 'twitch', title: 'Twitch global', items: (await this.helix('chat/emotes/global')).data.map(pic) });
-    if (!me.emotes) return [{ ...await this.remember('twitch-global', globals), note: 'scope' }];
+    const globals = async () => ({ site: 'twitch', tab: 'global', title: 'Twitch global', items: (await this.helix('chat/emotes/global')).data.map(pic) });
+    if (!me.emotes) return [await this.remember('twitch-global', globals), { site: 'twitch', tab: 'subs', title: c.channel, items: [], note: 'scope' }];
     return this.remember(`twitch:${me.userId}:${room}`, async () => {
       const all = [];
       let after = '';
@@ -67,7 +72,7 @@ export class Picker {
       }
       const rank = (o) => (o === String(room) ? 0 : o ? 1 : 2);
       return [...by].sort((a, b) => rank(a[0]) - rank(b[0]) || (names.get(a[0]) || '').localeCompare(names.get(b[0]) || ''))
-        .map(([o, items]) => ({ site: 'twitch', title: o ? names.get(o) || 'Other channels' : 'Twitch global', items }));
+        .map(([o, items]) => ({ site: 'twitch', tab: o ? 'subs' : 'global', title: o ? names.get(o) || 'Other channels' : 'Twitch global', items }));
     });
   }
 
@@ -119,7 +124,7 @@ export class Picker {
     const [here, ...common] = await this.kickSets(c.channel);
     const mine = me.userId === String(room);
     const sub = mine || !here.emotes.some((e) => e.subs) || (me.name && await this.kickSub(c.channel, me.name));
-    const out = [{ site: 'kick', title: mine ? `${c.channel} (your channel)` : c.channel, items: here.emotes.map((e) => item(e, e.subs && !sub)) }];
+    const out = [{ site: 'kick', tab: 'channel', title: mine ? `${c.channel} (your channel)` : c.channel, items: here.emotes.map((e) => item(e, e.subs && !sub)) }];
     if (me.name) {
       const own = normalizeChannel('kick', me.name);
       const added = this.added();
@@ -127,7 +132,7 @@ export class Picker {
       const more = await Promise.all(others.map((x) => this.kickOther(x, me, added.includes(x)).catch(() => null)));
       out.push(...more.filter(Boolean));
     }
-    return [...out, ...common.map((s) => ({ site: 'kick', title: s.name === 'Global' ? 'Kick global' : s.name || 'Kick', items: s.emotes.map((e) => item(e)) }))];
+    return [...out, ...common.map((s) => ({ site: 'kick', tab: s.name === 'Emojis' ? 'emojis' : 'global', title: s.name === 'Global' ? 'Kick global' : s.name || 'Kick', items: s.emotes.map((e) => item(e)) }))];
   }
 
   async kickOther(channel, me, added) {
@@ -135,10 +140,10 @@ export class Picker {
     const own = set.userId === me.userId;
     const subs = set.emotes.filter((e) => e.subs);
     const rest = set.emotes.length - subs.length;
-    if (!own && !(subs.length && await this.kickSub(channel, me.name))) return added ? { site: 'kick', title: channel, items: [], added: channel, hint: 'You are not subscribed here right now, so these cannot be used.' } : null;
+    if (!own && !(subs.length && await this.kickSub(channel, me.name))) return added ? { site: 'kick', tab: 'subs', title: channel, items: [], added: channel, hint: 'You are not subscribed here right now, so these cannot be used.' } : null;
     if (!subs.length && !own) return null;
     return {
-      site: 'kick', title: own ? `${channel} (your channel)` : channel, items: subs.map((e) => item(e)), ...(added ? { added: channel } : {}),
+      site: 'kick', tab: 'subs', title: own ? `${channel} (your channel)` : channel, items: subs.map((e) => item(e)), ...(added ? { added: channel } : {}),
       ...(own && rest ? { hint: `${subs.length ? 'These are your sub emotes. Your' : 'Your'} ${rest} other emotes only work in your own chat. That is Kick's rule.` } : {}),
     };
   }

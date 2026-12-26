@@ -58,7 +58,9 @@ export class Connector {
   }
 
   message(m) {
-    if (this.stopped || this.known(m.id)) return;
+    if (this.stopped || !m?.user || (m.kind !== 'info' && typeof m.user.name !== 'string')) return;
+    if (this.waiting) { this.waiting.push({ m }); return; }
+    if (this.known(m.id)) return;
     this.emit('message', { key: this.key, platform: this.platform, channel: this.channel, kind: 'chat', ts: Date.now(), ...m });
   }
 
@@ -79,8 +81,42 @@ export class Connector {
     this.emit('pin', { key: this.key, platform: this.platform, channel: this.channel, pin });
   }
 
+  // The chat's modes ({ slow, follow, subs, emote, unique }), shown in the split
+  // bar. Only what changed has to be given. follow is minutes, or -1 for off.
+  setRoom(what) {
+    if (this.stopped) return;
+    const next = { ...this.room, ...what };
+    if (JSON.stringify(next) === JSON.stringify(this.room || {})) return;
+    this.room = next;
+    this.emit('room', { key: this.key, modes: next });
+  }
+  // Someone was timed out until this moment (0: may write again).
+  setWait(userId, until) { if (!this.stopped && userId) this.emit('room', { key: this.key, userId: String(userId), until }); }
+
   // Removes one message ({id}), everything by a user ({userId}), or all ({}).
-  remove(what) { if (!this.stopped) this.emit('remove', { key: this.key, ...what }); }
+  remove(what) {
+    if (this.stopped) return;
+    if (this.waiting) { this.waiting.push({ what }); return; }
+    this.emit('remove', { key: this.key, ...what });
+  }
+
+  // Shows what was said before we joined, then what came in while that loaded.
+  // load() lists messages, oldest first. A slow answer is not waited for.
+  async before(load) {
+    if (this.waiting || this.stopped) return;
+    this.waiting = [];
+    let late;
+    const list = await Promise.race([load().catch(() => []), new Promise((r) => { late = setTimeout(() => r([]), 4000); })]);
+    clearTimeout(late);
+    const held = this.waiting;
+    this.waiting = null;
+    if (this.stopped) return;
+    for (const m of list || []) this.message({ ...m, history: true });
+    if (list?.length) this.emit('sorted', { key: this.key });
+    for (const x of held) if (x.m) this.message(x.m); else this.remove(x.what);
+  }
+  // A plain line in the chat, like "tfue is live!"
+  info(text, who = '') { this.message({ id: null, kind: 'info', text, who, user: { id: null, name: '', roles: [] }, parts: [] }); }
 
   later(fn, ms) {
     const t = setTimeout(() => { this.timers.delete(t); if (!this.stopped) fn(); }, ms);
@@ -121,4 +157,12 @@ function humanWait(ms) {
 
 export class RetryError extends Error {
   constructor(message, retryMs) { super(message); this.retryMs = retryMs; }
+}
+
+// 90 -> "1m 30s", 600 -> "10m"
+export function shortTime(seconds) {
+  const out = [];
+  let left = Math.max(1, Math.round(seconds) || 1);
+  for (const [n, u] of [[86400, 'd'], [3600, 'h'], [60, 'm'], [1, 's']]) if (left >= n) { out.push(`${Math.floor(left / n)}${u}`); left %= n; }
+  return out.slice(0, 2).join(' ');
 }

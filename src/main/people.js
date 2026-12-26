@@ -23,7 +23,10 @@ export class People {
     const owner = c.platform === 'twitch' ? c.meta?.roomId : c.meta?.userId;
     if (!me?.name || !owner) return false;
     if (me.userId === String(owner)) return true;
-    if (c.platform === 'twitch') return Boolean(c.canMod);
+    if (c.platform === 'twitch') {
+      if (c.canMod == null) await c.lookForPin?.(true).catch(() => {}); // not asked yet
+      return Boolean(c.canMod);
+    }
     const key = `mod:${c.channel}:${me.name}`;
     const old = this.known.get(key);
     if (old && Date.now() - old.at < FRESH / 2) return old.data;

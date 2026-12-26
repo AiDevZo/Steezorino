@@ -1,4 +1,4 @@
-import { Connector, openSocket } from './base.js';
+import { Connector, openSocket, shortTime } from './base.js';
 import { kickBadges } from '../badges.js';
 
 // Used only when Kick cannot be asked for its current key.
@@ -11,6 +11,7 @@ export class KickConnector extends Connector {
     const info = await this.lookup();
     if (this.stopped || !info) return;
     this.meta = info;
+    if (this.modesNow) this.setRoom(this.modesNow);
     this.ctx.emotes.loadKick(info.userId);
     const url = await this.socketUrl();
     if (this.stopped) return;
@@ -69,6 +70,7 @@ export class KickConnector extends Connector {
     const subBadges = (data.subscriber_badges || []).map((b) => ({ months: b.months, url: b.badge_image?.src })).filter((b) => /^https:/.test(b.url || ''));
     const info = { chatroomId: data.chatroom.id, channelId: data.id, userId: data.user_id, subBadges };
     this.ctx.cache.set(`kick:${this.channel}`, info);
+    this.modesNow = kickModes(data.chatroom);
     return info;
   }
 
@@ -79,22 +81,25 @@ export class KickConnector extends Connector {
       const res = await this.ctx.fetch(`${this.ctx.endpoints.kickSite}/api/v2/channels/${this.meta.channelId}/messages`, { headers: { accept: 'application/json' } });
       if (!res.ok) return;
       const body = await res.json();
-      this.fillGap(body?.data?.messages);
+      const first = !this.joined;
+      const list = this.fillGap(body?.data?.messages);
       if (body?.data && 'pinned_message' in body.data) this.showPin(body.data.pinned_message);
+      return first ? list : [];
     } catch {}
+    return [];
   }
 
-  // Kick lists its latest messages here too. The first list only says what came
-  // before we joined. Later ones bring back anything a lost connection missed.
+  // Kick lists its latest messages here too. The first list is given back, to be
+  // shown as history. Later ones bring back anything a lost connection missed.
   fillGap(list) {
-    if (!Array.isArray(list)) return;
+    if (!Array.isArray(list)) return [];
     const first = !this.joined;
     this.joined = true;
-    for (const d of [...list].reverse()) {
-      if (!d?.id || !d.sender) continue;
-      if (first) { this.known(`ki-${d.id}`); continue; }
-      try { this.message(this.toMessage({ ...d, metadata: typeof d.metadata === 'string' ? parse(d.metadata) : d.metadata })); } catch {}
-    }
+    const all = [...list].reverse().filter((d) => d?.id && d.sender).flatMap((d) => {
+      try { return [this.toMessage({ ...d, metadata: typeof d.metadata === 'string' ? parse(d.metadata) : d.metadata })]; } catch { return []; }
+    });
+    if (!first) for (const m of all) this.message(m);
+    return all;
   }
 
   showPin(p) {
@@ -127,7 +132,8 @@ export class KickConnector extends Connector {
       this.connected();
       clearInterval(this.pins);
       this.pins = setInterval(() => this.lookForPin(), 60_000);
-      return this.lookForPin();
+      // The first list is what was said before we joined. Later ones fill gaps.
+      return this.joined ? this.lookForPin() : this.before(async () => { await this.ctx.emotes.loadKick(this.meta.userId); return this.lookForPin(); });
     }
     if (name === 'pusher:ping') return this.sock.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
     if (name === 'pusher:error') { if (!d?.code || d.code >= 4000) this.retry(d?.message || 'Kick refused the connection'); return; }
@@ -136,15 +142,26 @@ export class KickConnector extends Connector {
     switch (name.split('\\').pop()) {
       case 'ChatMessageEvent': return this.message(this.toMessage(d));
       case 'MessageDeletedEvent': return this.remove({ id: `ki-${d.message?.id}` });
-      case 'UserBannedEvent': return this.remove({ userId: String(d.user?.id) });
+      case 'UserBannedEvent': {
+        const until = d.permanent ? 0 : Date.parse(d.expires_at) || (Number(d.duration) ? Date.now() + Number(d.duration) * 60_000 : 0);
+        if (until) this.setWait(d.user?.id, until);
+        this.remove({ userId: String(d.user?.id) });
+        if (d.user?.username) this.info(until ? ` has been timed out for ${shortTime(Math.round((until - Date.now()) / 1000))}.` : ' has been permanently banned.', d.user.username);
+        return;
+      }
+      case 'UserUnbannedEvent': return this.setWait(d.user?.id, 0);
+      case 'ChatroomUpdatedEvent': return this.setRoom(kickModes(d));
       case 'PinnedMessageCreatedEvent': return this.showPin(d);
       case 'PinnedMessageDeletedEvent': return this.setPin(null);
       case 'ChatroomClearEvent': return this.remove({});
       case 'SubscriptionEvent':
         return this.event('sub', d.username, `${d.username} subscribed${d.months > 1 ? ` for ${d.months} months` : ''}`);
       case 'GiftedSubscriptionsEvent': {
-        const n = d.gifted_usernames?.length || 1;
-        return this.event('sub', d.gifter_username, `${d.gifter_username || 'Someone'} gifted ${n} sub${n === 1 ? '' : 's'}`);
+        const who = d.gifter_username || 'Someone';
+        const names = Array.isArray(d.gifted_usernames) ? d.gifted_usernames.filter((x) => typeof x === 'string') : [];
+        if (names.length !== 1) this.event('sub', d.gifter_username, `${who} gifted ${names.length || 1} sub${names.length > 1 ? 's' : ''} to the community!`);
+        for (const to of names.slice(0, 50)) this.event('sub', d.gifter_username, `${who} gifted a sub to ${to}!`, null, '', to);
+        return;
       }
       case 'StreamHostEvent':
         return this.event('raid', d.host_username, `${d.host_username} is hosting with ${d.number_viewers} viewers`);
@@ -154,9 +171,9 @@ export class KickConnector extends Connector {
     }
   }
 
-  event(eventType, name, eventText, amount = null, text = '') {
+  event(eventType, name, eventText, amount = null, text = '', to = null) {
     this.message({
-      id: `ki-ev-${crypto.randomUUID()}`, kind: 'event', eventType, eventText, amount,
+      id: `ki-ev-${crypto.randomUUID()}`, kind: 'event', eventType, eventText, amount, to,
       user: { id: null, name: name || 'Kick', login: name, roles: [] }, parts: kickParts(text || ''),
     });
   }
@@ -180,6 +197,18 @@ export class KickConnector extends Connector {
       parts: this.ctx.emotes.apply('kick', this.meta.userId, kickParts(d.content || '')),
     };
   }
+}
+
+// The same modes come as plain values when a channel is looked up, and as small
+// objects when they change.
+export function kickModes(d) {
+  const on = (v) => (v && typeof v === 'object' ? Boolean(v.enabled) : Boolean(v));
+  const out = {};
+  if (d.slow_mode != null) out.slow = on(d.slow_mode) ? Number(d.slow_mode.message_interval ?? d.message_interval) || 0 : 0;
+  if (d.followers_mode != null) out.follow = on(d.followers_mode) ? Number(d.followers_mode.min_duration ?? d.following_min_duration) || 0 : -1;
+  if (d.subscribers_mode != null) out.subs = on(d.subscribers_mode);
+  if (d.emotes_mode != null) out.emote = on(d.emotes_mode);
+  return out;
 }
 
 // The key and cluster end up in a web address, so only plain values pass.

@@ -1,4 +1,4 @@
-import { Connector, openSocket } from './base.js';
+import { Connector, openSocket, shortTime } from './base.js';
 
 // Reads chat anonymously over Twitch IRC. No account needed.
 export class TwitchConnector extends Connector {
@@ -64,31 +64,54 @@ export class TwitchConnector extends Connector {
       case 'PING': this.sock.send(`PONG :${m.text}`); break;
       case 'RECONNECT': this.retry('Twitch asked for a reconnect', 1000); break;
       case 'ROOMSTATE':
+        this.setRoom(twitchModes(t));
         if (this.joined) break;
         this.joined = true;
         this.meta = { roomId: t['room-id'] };
         this.connected();
-        this.ctx.emotes.loadTwitch(t['room-id']);
-        this.ctx.badges.loadTwitch(t['room-id']);
+        {
+          const ready = Promise.all([this.ctx.emotes.loadTwitch(t['room-id']), this.ctx.badges.loadTwitch(t['room-id'])]);
+          if (this.ctx.history?.()) this.before(async () => { const [list] = await Promise.all([this.older(), ready]); return list; });
+        }
         this.watchPin();
         break;
       case 'NOTICE':
         if (/suspended|banned|unavailable/.test(t['msg-id'] || '')) { this.joined = true; this.status('error', m.text); }
         break;
-      case 'PRIVMSG': this.message(this.toMessage(m)); break;
-      case 'USERNOTICE': {
-        const base = this.toMessage(m);
-        this.message({
-          ...base, kind: 'event',
-          eventType: /raid/.test(t['msg-id']) ? 'raid' : /announcement/.test(t['msg-id']) ? 'notice' : 'sub',
-          eventText: t['system-msg'] || 'Announcement',
-          parts: m.text ? base.parts : [],
-        });
+      case 'PRIVMSG': case 'USERNOTICE': this.message(this.made(m)); break;
+      case 'CLEARCHAT':
+        if (t['ban-duration']) this.setWait(t['target-user-id'], Date.now() + Number(t['ban-duration']) * 1000);
+        this.remove(t['target-user-id'] ? { userId: t['target-user-id'] } : {});
+        if (m.text) this.info(t['ban-duration'] ? ` has been timed out for ${shortTime(Number(t['ban-duration']))}.` : ' has been permanently banned.', m.text);
         break;
-      }
-      case 'CLEARCHAT': this.remove(t['target-user-id'] ? { userId: t['target-user-id'] } : {}); break;
       case 'CLEARMSG': this.remove({ id: `tw-${t['target-msg-id']}` }); break;
     }
+  }
+
+  // A chat line, or a notice like a sub or raid with its own text.
+  made(m) {
+    const base = this.toMessage(m);
+    if (m.command === 'PRIVMSG') return base;
+    const t = m.tags;
+    return {
+      ...base, kind: 'event',
+      eventType: /raid/.test(t['msg-id']) ? 'raid' : /viewermilestone/.test(t['msg-id']) ? 'streak' : /announcement/.test(t['msg-id']) ? 'notice' : 'sub',
+      eventText: t['system-msg'] || 'Announcement', to: t['msg-param-recipient-display-name'] || null,
+      parts: m.text ? base.parts : [],
+    };
+  }
+
+  // The last messages from before we joined, from the service Chatterino uses.
+  async older() {
+    const r = await this.ctx.fetch(`${this.ctx.endpoints.recent}/api/v2/recent-messages/${encodeURIComponent(this.channel)}?limit=100&redacted_messages=omit&hide_moderation_messages=true`);
+    if (!r.ok) return [];
+    return ((await r.json()).messages || []).flatMap((line) => {
+      try {
+        const m = parseIrc(String(line));
+        if (m.command !== 'PRIVMSG' && m.command !== 'USERNOTICE') return [];
+        return [{ ...this.made(m), ...(m.tags['rm-deleted'] === '1' ? { gone: true } : {}) }];
+      } catch { return []; }
+    });
   }
 
   toMessage(m) {
@@ -127,6 +150,15 @@ export class TwitchConnector extends Connector {
       parts: this.ctx.emotes.apply('twitch', this.meta.roomId, twitchParts(text, t.emotes, skip)),
     };
   }
+}
+
+// Twitch sends all of these when joining, then only the one that changed.
+export function twitchModes(t) {
+  const out = {};
+  if (t.slow != null) out.slow = Number(t.slow) || 0;
+  if (t['followers-only'] != null) out.follow = Number(t['followers-only']);
+  for (const [tag, k] of [['subs-only', 'subs'], ['emote-only', 'emote'], ['r9k', 'unique']]) if (t[tag] != null) out[k] = t[tag] === '1';
+  return out;
 }
 
 function roleSet(badges = '') {

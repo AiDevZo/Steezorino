@@ -13,8 +13,7 @@ export class Badges {
 
   loadTwitch(roomId) {
     if (!roomId || !this.accounts.summary().twitch.name) return;
-    this.load('all', 'chat/badges/global');
-    this.load(String(roomId), `chat/badges?broadcaster_id=${roomId}`);
+    return Promise.all([this.load('all', 'chat/badges/global'), this.load(String(roomId), `chat/badges?broadcaster_id=${roomId}`)]);
   }
 
   async load(id, path) {

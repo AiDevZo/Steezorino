@@ -54,7 +54,8 @@ export class Hub {
   // What a window or dock that opens late needs to catch up.
   replay() {
     return [...this.recent.map((x) => (x.type === 'message' ? { type: 'message', data: { ...x.data, replay: true } } : x)),
-      ...this.pins().map((data) => ({ type: 'pin', data }))];
+      ...this.pins().map((data) => ({ type: 'pin', data })),
+      ...[...this.live.values()].filter((c) => c.room).map((c) => ({ type: 'room', data: { key: c.key, modes: c.room } }))];
   }
 
   statuses() { return [...this.live.values()].map((c) => c.last).filter(Boolean); }

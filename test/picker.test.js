@@ -20,7 +20,7 @@ test('a failed list is asked for again', async () => {
   const c = { platform: 'kick', channel: 'a', meta: { userId: 1 } };
   assert.equal((await p.list(c))[0].note, 'failed');
   up = true;
-  assert.deepEqual(await p.list(c), [{ site: 'kick', title: 'Kick global', items: [{ n: 'KEKW', u: 'https://files.kick.com/emotes/5/fullsize', id: '5' }] }]);
+  assert.deepEqual(await p.list(c), [{ site: 'kick', tab: 'global', title: 'Kick global', items: [{ n: 'KEKW', u: 'https://files.kick.com/emotes/5/fullsize', id: '5' }] }]);
 });
 
 test('sub-only Kick emotes are locked unless you subscribe or own the channel', async () => {

@@ -1,7 +1,7 @@
 {
   "name": "steezorino",
   "productName": "Steezorino",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Twitch, Kick, YouTube and TikTok live chat in one window",
   "author": "AiDevZo",
   "private": true,

@@ -12,7 +12,7 @@ const NEEDS = {
   emoteonly: 'moderator:manage:chat_settings', uniquechat: 'moderator:manage:chat_settings',
   announce: 'moderator:manage:announcements', shoutout: 'moderator:manage:shoutouts', warn: 'moderator:manage:warnings',
   mod: 'channel:manage:moderators', unmod: 'channel:manage:moderators', vip: 'channel:manage:vips', unvip: 'channel:manage:vips',
-  raid: 'channel:manage:raids', unraid: 'channel:manage:raids', commercial: 'channel:edit:commercial',
+  raid: 'channel:manage:raids', unraid: 'channel:manage:raids', commercial: 'channel:edit:commercial', clip: 'clips:edit',
 };
 export const COMMAND_SCOPES = [...new Set(Object.values(NEEDS))];
 const OWNER_ONLY = new Set(['mod', 'unmod', 'vip', 'unvip', 'raid', 'unraid', 'commercial']);
@@ -100,6 +100,7 @@ export class Commands {
   async kick(x) {
     if (x.name === 'clear') return this.kickClear(x);
     if (!KICK.has(x.name)) {
+      if (x.name === 'clip') throw Object.assign(new Error('Kick does not let other apps make clips yet. Open the stream and press C.'), { stream: true });
       if (x.name === 'pin' || x.name === 'unpin') throw Object.assign(new Error("Kick does not let other apps pin yet. You can do it in Kick's own chat."), { page: true });
       if (KICK_SITE.has(x.name)) throw Object.assign(new Error(`Kick only runs /${x.typed} in its own chat, not from other apps.`), { page: true });
       throw new Error(`There is no /${x.typed} command here. Type / to see the list.`);
@@ -245,6 +246,15 @@ const TWITCH = {
   unvip: person('/unvip name', async function unvip(x, who) { await this.tw('channels/vips', { broadcaster_id: x.channel, user_id: who.id }, null, 'DELETE'); return `${who.name} is no longer a VIP.`; }),
   raid: person('/raid name', async function raid(x, who) { await this.tw('raids', { from_broadcaster_id: x.channel, to_broadcaster_id: who.id }); return `Raiding ${who.name}. It goes on its own in about 90 seconds. Type /unraid to stop it.`; }),
   async unraid(x) { await this.tw('raids', { broadcaster_id: x.channel }, null, 'DELETE'); return 'Raid cancelled.'; },
+  // Not only for mods: whoever the streamer lets make clips.
+  async clip(x) {
+    const r = await this.accounts.authed('twitch', `${this.ep.twitchApi}/helix/clips?${new URLSearchParams({ broadcaster_id: x.channel, ...(x.rest ? { title: x.rest.slice(0, 140) } : {}) })}`, null);
+    if (r.status === 404) throw new Error('You can only clip while the stream is live.');
+    if (r.status === 401 || r.status === 403) throw new Error('This streamer does not let you make clips.');
+    const c = r.body.data?.[0];
+    if (!r.ok || !/^[\w-]{3,120}$/.test(c?.id || '')) throw new Error(r.body.message || `error ${r.status}`);
+    return { text: 'Clip created.', links: [['Edit clip', /^https:\/\/([\w-]+\.)*twitch\.tv\//.test(c.edit_url || '') ? c.edit_url : `https://clips.twitch.tv/${c.id}`]], copy: `https://clips.twitch.tv/${c.id}` };
+  },
   async commercial(x) {
     const length = x.rest ? seconds(x.rest) : 30;
     if (![30, 60, 90, 120, 150, 180].includes(length)) throw new Error('An ad can be 30, 60, 90, 120, 150 or 180 seconds.');

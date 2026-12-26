@@ -54,7 +54,11 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 
 - 💬 Shows every chat in one list, with an icon for where each message came from
 - ✍️ Sends to Twitch and Kick at the same time
-- 😀 Emote tray with 7TV, Twitch and Kick emotes. Point at any emote to see its name
+- 😀 Emote picker with 7TV, Twitch and Kick emotes and emojis. Point at any emote to see its name
+- 🎬 **Clip that** makes a clip on Twitch. On Kick it opens the stream so you can clip it there
+- 💜 Twitch subs show in purple, Kick subs in green, with colored marks beside the scrollbar
+- 🪟 Tabs, splits in any direction, pop-out windows and a see-through overlay
+- ⌨️ The shortcuts and settings Chatterino users know, plus your own font, colors and hotkeys
 - 🔨 Mod tools: delete messages, time out and ban, with a click or by typing commands like `/timeout`
 - 📌 Pinned messages, badges and user cards. Streamers and mods can pin Twitch messages too
 - 🎥 Fits inside OBS as a dock
@@ -86,8 +90,10 @@ That's it. You do not need an account to read chat. To **send** messages on Twit
 - `src/main/accounts.js` - Twitch and Kick sign-in and sending
 - `src/main/commands.js` - slash commands
 - `src/main/emotes.js`, `src/main/picker.js` - emotes and the emote tray
+- `src/main/live.js` - who is live
+- `src/main/popups.js` - pop-out windows and overlays
 - `src/main/dock.js` - the OBS dock
-- `src/ui/` - the window
+- `src/ui/` - the window (`settings.js`, `layout.js` for splits, `format.js` for times, hotkeys and filters)
 
 Raise `version` in package.json and push to `main`. GitHub builds the app,
 publishes it as a release, and installed copies update themselves.
@@ -95,5 +101,7 @@ publishes it as a release, and installed copies update themselves.
 Kick and YouTube are read the way their own websites read chat, because neither
 offers a simple public feed. If one stops working after a site change, its
 connector file is the place to look.
+
+The layout, menus and shortcuts follow [Chatterino](https://github.com/Chatterino/chatterino2), a Twitch chat app. The code here is its own.
 
 </details>

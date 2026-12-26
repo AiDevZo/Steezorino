@@ -204,18 +204,23 @@ export class Accounts {
     throw new Error(r.body.message || `error ${r.status}`);
   }
 
-  async send(p, meta, text) {
+  // repeat: Twitch drops the same message sent twice within 30 seconds, so the
+  // second one gets a character nobody can see.
+  async send(p, meta, text, { replyTo, repeat } = {}) {
     const a = this.secrets.get(p);
     if (!a?.token) throw new Error('Sign in first, in Settings.');
     if (p === 'twitch') {
       if (!meta?.roomId) throw new Error('Not connected to this channel yet.');
-      const r = await this.authed(p, `${this.ep.twitchApi}/helix/chat/messages`, { broadcaster_id: meta.roomId, sender_id: a.userId, message: text });
+      const last = (this.lastSent ??= new Map()).get(meta.roomId);
+      if (repeat && last?.text === text && Date.now() - last.at < 31_000 && [...text].length <= 498) text = `${text} \u{E0000}`;
+      const r = await this.authed(p, `${this.ep.twitchApi}/helix/chat/messages`, { broadcaster_id: meta.roomId, sender_id: a.userId, message: text, ...(replyTo ? { reply_parent_message_id: replyTo } : {}) });
       const d = r.body.data?.[0];
       if (!r.ok) throw new Error(r.body.message || `error ${r.status}`);
       if (d && !d.is_sent) throw new Error(d.drop_reason?.message || 'Twitch held the message back.');
+      this.lastSent.set(meta.roomId, { text, at: Date.now() });
     } else {
       if (!meta?.userId) throw new Error('Not connected to this channel yet.');
-      const r = await this.authed(p, `${this.ep.kickApi}/public/v1/chat`, { type: 'user', broadcaster_user_id: Number(meta.userId), content: text });
+      const r = await this.authed(p, `${this.ep.kickApi}/public/v1/chat`, { type: 'user', broadcaster_user_id: Number(meta.userId), content: text, ...(replyTo ? { reply_to_message_id: replyTo } : {}) });
       if (!r.ok || r.body.data?.is_sent === false) throw new Error(r.body.message || `error ${r.status}`);
     }
   }

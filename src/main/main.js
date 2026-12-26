@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session, clipboard, powerMonitor, Tray } from 'electron';
+import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session, clipboard, powerMonitor, Tray, Notification, nativeTheme } from 'electron';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,8 @@ import { People } from './people.js';
 import { Commands } from './commands.js';
 import { Picker, kickText } from './picker.js';
 import { Badges } from './badges.js';
+import { Live, hasStreaming } from './live.js';
+import { Popups } from './popups.js';
 import { Store } from './store.js';
 import { normalizeChannel } from './channels.js';
 import { Dock } from './dock.js';
@@ -28,6 +31,7 @@ const endpoints = {
   kickId: 'https://id.kick.com',
   kickApi: 'https://api.kick.com',
   youtube: 'https://www.youtube.com',
+  recent: 'https://recent-messages.robotty.de',
 };
 // Lets the tests swap in stand-in servers. Never active in the installed app.
 const dev = !app.isPackaged && process.env.CROSSCHAT_TEST ? JSON.parse(process.env.CROSSCHAT_TEST) : null;
@@ -49,7 +53,18 @@ let tray = null;
 let quitting = false;
 let resting = false; // in the tray with its window put away
 let restTimer;
+let live;
+let popups;
+let mainSources = []; // the chats in the main window's tabs
+// What the OBS dock and pop-out windows may ask for. Sign-in, setup and settings
+// stay in the main window.
+const SHARED = new Set(['emote-about', 'emote-names', 'emote-list', 'emotes-reload', 'person', 'send', 'command', 'moderate', 'can-mod', 'pin', 'reconnect', 'kick-check', 'open', 'copy']);
+const POPUP_ONLY = new Set(['init', 'statuses', 'streamlink', 'overlay-lock', 'overlay-size', 'popup-close', 'emote-pick']);
+let streaming = false; // a streaming program is running
+// What the user chose in Settings. Kept by the window, read here.
+const opt = () => config?.get('ui')?.settings || {};
 
+if (process.platform === 'win32') app.setAppUserModelId('app.steezorino.desktop'); // the name on notifications
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', showWindow);
 app.on('window-all-closed', () => { if (!resting) app.quit(); });
@@ -69,7 +84,7 @@ process.on('uncaughtException', (e) => note('error', e));
 process.on('unhandledRejection', (e) => note('rejection', e));
 
 app.on('before-quit', () => {
-  quitting = true; hub?.stop(); dock?.stop(); tray?.destroy(); tray = null; for (const s of [config, cache, secrets]) s?.flush(); });
+  quitting = true; popups?.close(); live?.stop(); hub?.stop(); dock?.stop(); tray?.destroy(); tray = null; for (const s of [config, cache, secrets]) s?.flush(); });
 
 app.whenReady().then(() => {
   const dir = app.getPath('userData');
@@ -85,10 +100,10 @@ app.whenReady().then(() => {
   const fetch = (url, opts) => net.fetch(url, { signal: AbortSignal.timeout(20_000), ...opts });
   const send = (channel, data) => {
     if (win && !win.isDestroyed()) win.webContents.send(channel, data);
-    if (channel === 'chat' || channel === 'accounts') dock?.push(channel, data);
+    if (channel === 'chat' || channel === 'accounts' || channel === 'live') { dock?.push(channel, data); popups?.send(channel, data); }
   };
-  const emotes = new Emotes(fetch);
-  accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); } });
+  const emotes = new Emotes(fetch, emoteOff);
+  accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); live?.soon(); } });
   const badges = new Badges({ accounts, endpoints });
   const people = new People({ fetch, endpoints, accounts });
   commands = new Commands({ accounts, fetch, endpoints, recent: (key) => hub.messages(key) });
@@ -98,15 +113,25 @@ app.whenReady().then(() => {
     added: () => (config.get('ui')?.kickSubs || []).filter((x) => typeof x === 'string').slice(0, 30),
   });
   hub = new Hub({
-    fetch, emotes, badges, endpoints, cache, browserJson, pinEvery: dev?.pinEvery, twitchPin: (id) => accounts.twitchPin(id),
+    fetch, emotes, badges, endpoints, cache, browserJson, pinEvery: dev?.pinEvery, history: () => opt().history === true, twitchPin: (id) => accounts.twitchPin(id),
     WebSocket: globalThis.WebSocket,
     eulerKey: () => secrets.get('euler') || '',
     tiktok: () => import(dev?.tiktok || 'tiktok-live-connector'),
   }, (batch) => send('chat', batch));
 
   // A Mac needs its menu bar for copy, paste and quit to work.
-  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
-  session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }] }]) : null);
+  // Nothing is allowed except listing the fonts on this computer, for Settings.
+  session.defaultSession.setPermissionRequestHandler((w, p, cb) => cb(p === 'local-fonts' && w === win?.webContents));
+  session.defaultSession.setPermissionCheckHandler((w, p) => p === 'local-fonts' && w === win?.webContents);
+  live = new Live({
+    fetch, endpoints, accounts, every: dev?.liveEvery, open: () => [...hub.live.values()],
+    watch: () => (Array.isArray(opt().notifyLive) ? opt().notifyLive.filter((k) => /^(twitch|kick):./.test(k)).slice(0, 200) : []),
+    push: (all) => send('live', all), announce,
+    said: (c, on) => c.info(on ? ' is live!' : ' is offline.', c.channel),
+  });
+  setInterval(watchStreaming, 20_000);
+  watchStreaming();
   // A copied secret stays in this process; the window only learns it arrived.
   const gotCode = (p, { kind, value }) => {
     accounts.saveApp(p, kind === 'secret' ? { clientSecret: value } : { clientId: value });
@@ -114,29 +139,37 @@ app.whenReady().then(() => {
   };
   const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
   const calls = registerIpc(emotes, watcher, people, gotCode, picker);
-  // What the OBS dock may ask for. Sign-in, setup and settings stay in the window.
-  const forDock = new Set(['emote-about', 'emote-names', 'emote-list', 'person', 'send', 'command', 'moderate', 'can-mod', 'pin', 'reconnect', 'kick-check', 'open', 'copy']);
   dock = new Dock({
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
     replay: () => hub.replay(),
     call: (fn, args) => {
-      if (fn === 'init') return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin' };
+      if (fn === 'init') return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all() };
       if (fn === 'statuses') return hub.statuses();
-      if (!forDock.has(fn)) throw new Error('blocked');
+      if (!SHARED.has(fn)) throw new Error('blocked');
       return calls[fn](...args);
     },
   });
   dock.start();
+  nativeTheme.themeSource = themeOf(opt().theme);
+  popups = new Popups({ BrowserWindow, config, preload: path.join(here, '../preload.cjs'), ui: UI, changed: applySources, trouble: (t) => note('popup', t) });
   createWindow();
+  live.start();
+  popups.restore();
   // Connections do not survive sleep, and waiting for each to notice is slow.
   powerMonitor.on('resume', () => setTimeout(() => hub.reconnectAll(), 2500));
   updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onProgress: (p) => send('update-progress', p), onReady: (v) => { updateReady = v; send('update-ready', v); drawTray(); } });
 });
 
+// Every chat that is open anywhere stays connected, once.
+function applySources() {
+  hub.setSources([...mainSources, ...popups.sources()]);
+  live.soon();
+}
+
 function createWindow() {
   const b = config.get('bounds') || { width: 1180, height: 760 };
   win = new BrowserWindow({
-    ...b, minWidth: 320, minHeight: 300, backgroundColor: '#141416', title: 'Steezorino', show: false,
+    ...b, minWidth: 260, minHeight: 300, backgroundColor: ['Light', 'White'].includes(opt().theme) ? '#f4f4f6' : '#191919', title: 'Steezorino', show: false,
     webPreferences: { preload: path.join(here, '../preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.once('ready-to-show', () => win.show());
@@ -148,6 +181,7 @@ function createWindow() {
     restTimer = setTimeout(rest, dev?.restAfter ?? 60_000);
   });
   win.on('show', () => clearTimeout(restTimer));
+  win.on('closed', () => { if (!resting && !quitting) app.quit(); }); // pop-outs go with it
   win.on('query-session-end', () => { quitting = true; }); // Windows is shutting down
   recover();
   win.webContents.on('context-menu', (_e, p) => textMenu(p));
@@ -236,6 +270,50 @@ function installUpdate() {
   updates.install();
 }
 
+const themeOf = (t) => ({ System: 'system', Light: 'light', White: 'light' }[t] || 'dark');
+
+// The emote sites and lists that can be switched off in Settings.
+function emoteOff(e, everywhere) {
+  const o = opt();
+  if (e.unlisted && !o.unlisted7tv) return true;
+  return (o.emotesOff || []).includes(`${e.site}-${everywhere ? 'global' : 'channel'}`);
+}
+
+function announce(key, s) {
+  const o = opt();
+  if (o.streamerMode !== 'Disabled' && o.streamerNoLive !== false && (o.streamerMode === 'Enabled' || streaming)) return;
+  const at = key.indexOf(':');
+  const [platform, channel] = [key.slice(0, at), key.slice(at + 1)];
+  if (dev) { (globalThis.announced ??= []).push(key); return; }
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: `${channel} is live on ${platform === 'kick' ? 'Kick' : 'Twitch'}`, body: [s.title, s.category].filter(Boolean).join('\n'), silent: !o.notifySound, icon: process.platform === 'win32' ? path.join(here, '../ui/tray.png') : undefined });
+  n.on('click', () => openUrl(platform === 'kick' ? `https://kick.com/${encodeURIComponent(channel)}` : `https://www.twitch.tv/${encodeURIComponent(channel)}`));
+  n.show();
+}
+
+// Looked for only while Streamer Mode is on automatic.
+function watchStreaming() {
+  const tell = (v) => { if (v !== streaming) { streaming = v; if (win && !win.isDestroyed()) win.webContents.send('streaming', v); popups?.send('streaming', v); } };
+  if (dev?.streaming != null) return tell(dev.streaming);
+  if ((opt().streamerMode || 'Automatic') !== 'Automatic' || process.platform !== 'win32') return tell(false);
+  execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15_000, maxBuffer: 4_000_000 }, (e, out) => { if (!e) tell(hasStreaming(out)); });
+}
+
+// Plays a stream in the user's own video player, for those who have Streamlink.
+function openStreamlink(key) {
+  const [, platform, channel] = /^(twitch|kick):([\w-]{1,60})$/.exec(key) || [];
+  if (!platform) return { ok: false, error: 'Streamlink can only open Twitch and Kick streams here.' };
+  const o = opt();
+  const quality = /^[\w+,-]{1,60}$/.test(o.streamlinkQuality || '') ? o.streamlinkQuality : 'best';
+  return new Promise((resolve) => {
+    try {
+      const run = spawn(String(o.streamlinkPath || '').trim() || 'streamlink', [platform === 'kick' ? `https://kick.com/${channel}` : `https://www.twitch.tv/${channel}`, quality], { detached: true, stdio: 'ignore', windowsHide: true });
+      run.once('error', () => resolve({ ok: false, missing: true, error: 'Streamlink was not found on this computer. Install it, or set where it is under Settings, External tools.' }));
+      run.once('spawn', () => { run.unref(); resolve({ ok: true }); });
+    } catch (e) { resolve({ ok: false, error: e.message }); }
+  });
+}
+
 function openUrl(url) {
   try { if (['https:', 'http:'].includes(new URL(url).protocol)) shell.openExternal(url); } catch {}
 }
@@ -245,7 +323,14 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
   const handle = (name, fn) => {
     calls[name] = fn;
     ipcMain.handle(name, (e, ...args) => {
-      if (e.senderFrame !== win?.webContents.mainFrame) throw new Error('blocked');
+      if (win && !win.isDestroyed() && e.senderFrame === win.webContents.mainFrame) return fn(...args);
+      const p = popups?.of(e.sender);
+      if (!p || e.senderFrame !== p.win.webContents.mainFrame || !(SHARED.has(name) || POPUP_ONLY.has(name))) throw new Error('blocked');
+      if (name === 'init') return { config: config.get('ui') || null, tab: p.tab, locked: p.locked, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all(), streaming, recent: hub.replay() };
+      if (name === 'overlay-lock') return popups.lock(p, true);
+      if (name === 'overlay-size') return popups.size(p, ...args);
+      if (name === 'popup-close') return p.win.close();
+      if (name === 'emote-pick') { if (p.kind === 'emotes' && win && !win.isDestroyed()) win.webContents.send('emote-pick', { split: p.tab.splits[0].id, item: args[0] }); return; }
       return fn(...args);
     });
   };
@@ -253,13 +338,38 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
   const attempt = async (fn) => { try { await fn(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } };
 
   handle('init', () => ({
-    config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin', recent: hub.replay(),
+    config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin', live: live.all(), streaming, recent: hub.replay(),
   }));
-  handle('config:save', (ui) => { config.set('ui', ui); dock.push('config', ui); });
+  handle('config:save', (ui) => {
+    const before = JSON.stringify([opt().notifyLive, opt().streamerMode]);
+    config.set('ui', ui);
+    dock.push('config', ui);
+    popups.send('config', ui);
+    if (before !== JSON.stringify([opt().notifyLive, opt().streamerMode])) { live.soon(); watchStreaming(); }
+  });
+  handle('theme', (t) => { nativeTheme.themeSource = themeOf(t); });
+  handle('autorun', (on) => { if (app.isPackaged && !dev) app.setLoginItemSettings({ openAtLogin: Boolean(on) }); });
+  handle('open-data', () => { shell.openPath(app.getPath('userData')); });
+  handle('clear-cache', async () => { await session.defaultSession.clearCache(); });
   handle('obs', () => dock.info());
   handle('obs-reset', () => dock.reset());
   handle('normalize', (p, v) => normalizeChannel(p, v));
-  handle('sources', (list) => { hub.setSources(list); return hub.statuses(); });
+  handle('sources', (list) => { mainSources = Array.isArray(list) ? list : []; applySources(); return hub.statuses(); });
+  handle('statuses', () => hub.statuses());
+  handle('popup', (tab, kind) => attempt(() => { popups.open(tab, ['overlay', 'emotes'].includes(kind) ? kind : 'window'); }));
+  handle('emote-pick', () => {});
+  handle('overlay-lock', () => popups.toggleLocks());
+  handle('overlay-size', () => {});
+  handle('popup-close', () => {});
+  handle('streamlink', (key) => openStreamlink(key));
+  handle('emotes-reload', async (key, own) => {
+    const c = hub.get(key);
+    const room = c?.platform === 'twitch' ? c.meta.roomId : c?.platform === 'kick' ? c.meta.userId : null;
+    if (!room) return { ok: false, error: 'Not connected to this channel yet.' };
+    if (own) picker.forget(c.platform);
+    else { picker.forget(c.platform, c.channel); await emotes.reload(c.platform, room); }
+    return { ok: true };
+  });
   handle('reconnect', (key) => hub.reconnect(key));
   handle('kick-check', (key) => hub.get(key)?.userCheck?.());
   handle('update-install', installUpdate);
@@ -302,15 +412,19 @@ function registerIpc(emotes, watcher, people, gotCode, picker) {
   handle('command', async (key, text) => {
     const c = hub.get(key);
     if (!c) return { ok: false, error: 'This channel is not open.' };
-    try { return { ok: true, done: await commands.run(c, String(text).slice(0, 600)) }; } catch (e) { return { ok: false, error: e.message, settings: e.settings, page: e.page }; }
+    try {
+      const r = await commands.run(c, String(text).slice(0, 600));
+      return typeof r === 'string' ? { ok: true, done: r } : { ok: true, done: r.text, links: r.links, copy: r.copy };
+    } catch (e) { return { ok: false, error: e.message, settings: e.settings, page: e.page, stream: e.stream }; }
   });
-  handle('send', (key, text, picked) => attempt(() => {
+  handle('send', (key, text, picked, replyTo) => attempt(() => {
     const c = hub.get(key);
     if (!c) throw new Error('This channel is not open.');
-    let t = String(text).slice(0, 500);
+    let t = String(text);
+    if (t.length > 500) throw new Error('Too long. A message can have 500 characters.');
     if (c.platform === 'kick') t = kickText(t, picked);
     if (t.length > 500) throw new Error('Too long for Kick. Each Kick emote takes up about 20 letters.');
-    return accounts.send(c.platform, c.meta, t);
+    return accounts.send(c.platform, c.meta, t, { replyTo: /^[\w-]{8,64}$/.test(replyTo || '') ? replyTo : undefined, repeat: opt().duplicates !== false });
   }));
   return calls;
 }

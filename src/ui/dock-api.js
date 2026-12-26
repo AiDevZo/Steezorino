@@ -37,7 +37,7 @@
     saveConfig: async (c) => { try { localStorage.setItem('dock', JSON.stringify({ active: c.active, fontSize: c.settings.fontSize })); } catch {} },
     setSources: call('statuses'), reconnect: call('reconnect'), kickCheck: call('kick-check'), open: call('open'), copy: call('copy'),
     emoteNames: call('emote-names'), emoteList: call('emote-list'), emoteAbout: call('emote-about'), person: call('person'), send: attempt('send'), command: attempt('command'), moderate: attempt('moderate'), canMod: call('can-mod'), pin: attempt('pin'),
-    onChat: on('chat'), onAccounts: on('accounts'), onConfig: on('config'), onSetupCode: nothing, onTwitchCode: nothing, onUpdateReady: nothing,
+    emotesReload: attempt('emotes-reload'), onLive: on('live'), onStreaming: nothing, onChat: on('chat'), onAccounts: on('accounts'), onConfig: on('config'), onSetupCode: nothing, onTwitchCode: nothing, onUpdateReady: nothing,
     onTop: nothing, setupWatch: nothing, installUpdate: nothing,
   };
 })();

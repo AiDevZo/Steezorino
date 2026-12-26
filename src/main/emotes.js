@@ -1,7 +1,9 @@
 // 7TV, BetterTTV and FrankerFaceZ emotes for Twitch and Kick.
 export class Emotes {
-  constructor(fetch) {
+  // off(e, everywhere): is this emote switched off in Settings?
+  constructor(fetch, off = () => false) {
     this.fetch = fetch;
+    this.off = off;
     this.global = new Map();   // Twitch and Kick
     this.twitchGlobal = new Map(); // BTTV + FFZ, Twitch only
     this.rooms = new Map();
@@ -47,8 +49,8 @@ export class Emotes {
   loadTwitch(id) {
     this.loadGlobals();
     return this.once(`twitch:${id}`, async () => {
-      const map = this.rooms.get(`twitch:${id}`) || new Map();
-      this.rooms.set(`twitch:${id}`, map);
+      const map = new Map();
+      const done = this.swap(`twitch:${id}`, map);
       const [stv, bttv, ffz] = await Promise.all([
         this.json(`https://7tv.io/v3/users/twitch/${id}`),
         this.json(`https://api.betterttv.net/3/cached/users/twitch/${id}`),
@@ -57,21 +59,36 @@ export class Emotes {
       addFfz(map, ffz);
       addBttv(map, [...(bttv?.channelEmotes || []), ...(bttv?.sharedEmotes || [])]);
       add7tv(map, stv?.emote_set?.emotes);
+      done();
     });
   }
 
   loadKick(id) {
     this.loadGlobals();
     return this.once(`kick:${id}`, async () => {
-      const map = this.rooms.get(`kick:${id}`) || new Map();
-      this.rooms.set(`kick:${id}`, map);
+      const map = new Map();
+      const done = this.swap(`kick:${id}`, map);
       add7tv(map, (await this.json(`https://7tv.io/v3/users/kick/${id}`))?.emote_set?.emotes);
+      done();
     });
   }
 
   find(platform, room, word) {
-    return this.rooms.get(`${platform}:${room}`)?.get(word) || this.global.get(word)
-      || (platform === 'twitch' ? this.twitchGlobal.get(word) : undefined);
+    // One that is switched off makes room for the next with the same name.
+    const on = (map, all) => { const e = map?.get(word); return e && !this.off(e, all) ? { ...e, all } : null; };
+    return on(this.rooms.get(`${platform}:${room}`), false) || on(this.global, true) || (platform === 'twitch' ? on(this.twitchGlobal, true) : null);
+  }
+
+  // Puts a freshly loaded list in place at once. If a site did not answer, what
+  // was there before stays.
+  swap(key, map) {
+    const before = this.fails;
+    return () => this.rooms.set(key, this.fails > before ? new Map([...(this.rooms.get(key) || []), ...map]) : map);
+  }
+  // Asks again, for emotes that were just added.
+  reload(platform, id) {
+    this.loading.delete(`${platform}:${id}`);
+    return platform === 'twitch' ? this.loadTwitch(id) : this.loadKick(id);
   }
 
   // Where one of these emotes comes from. A word can be on more than one site,
@@ -88,8 +105,8 @@ export class Emotes {
     const out = [];
     const add = (map, title) => {
       for (const site of ['7tv', 'bttv', 'ffz']) {
-        const items = [...(map || [])].filter(([, e]) => e.site === site).map(([n, e]) => ({ n, u: e.url }));
-        if (items.length) out.push({ site, title: title || `${{ '7tv': '7TV', bttv: 'BetterTTV', ffz: 'FrankerFaceZ' }[site]} global`, items });
+        const items = [...(map || [])].filter(([, e]) => e.site === site && !this.off(e, !title)).map(([n, e]) => ({ n, u: e.url }));
+        if (items.length) out.push({ site, tab: title ? 'channel' : 'global', title: title || `${{ '7tv': '7TV', bttv: 'BetterTTV', ffz: 'FrankerFaceZ' }[site]} global`, items });
       }
     };
     add(this.rooms.get(`${platform}:${room}`), channel);
@@ -101,7 +118,7 @@ export class Emotes {
   // Names for Tab completion.
   names(platform, room) {
     const maps = [this.rooms.get(`${platform}:${room}`), this.global, platform === 'twitch' ? this.twitchGlobal : null];
-    return [...new Set(maps.flatMap((m) => (m ? [...m.keys()] : [])))];
+    return [...new Set(maps.flatMap((m, i) => (m ? [...m].filter(([, e]) => !this.off(e, i > 0)).map(([n]) => n) : [])))];
   }
 
   apply(platform, room, parts) {
@@ -112,7 +129,7 @@ export class Emotes {
       for (const w of p.v.split(/(\s+)/)) {
         if (!w) continue;
         const e = this.find(platform, room, w);
-        if (e) out.push({ t: 'emote', name: w, site: e.site, url: e.url, ...(e.over ? { over: true } : {}) }); else text(w);
+        if (e) out.push({ t: 'emote', name: w, site: e.site, url: e.url, ...(e.over ? { over: true } : {}), ...(e.all ? { all: true } : {}), ...(e.unlisted ? { unlisted: true } : {}) }); else text(w);
       }
     }
     return out;
@@ -122,7 +139,7 @@ export class Emotes {
 function add7tv(map, list) {
   for (const e of list || []) {
     const host = e.data?.host?.url;
-    if (host) map.set(e.name, { site: '7tv', url: `https:${host}/2x.webp`, over: Boolean((e.flags & 1) || (e.data.flags & 256)), by: e.data.owner?.display_name });
+    if (host) map.set(e.name, { site: '7tv', url: `https:${host}/2x.webp`, over: Boolean((e.flags & 1) || (e.data.flags & 256)), by: e.data.owner?.display_name, ...(e.data.listed === false ? { unlisted: true } : {}) });
   }
 }
 function addBttv(map, list) {
