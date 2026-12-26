@@ -1,0 +1,38 @@
+name: Release
+
+# Builds the Windows installer and publishes it whenever the version in
+# package.json goes up on the main branch. Installed copies then update.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          if gh release view "$v" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.version.outputs.new == 'true'
+        shell: bash
+        run: |
+          npm pkg set repository="github:$GITHUB_REPOSITORY"
+          npm run release
+        env:
+          GH_TOKEN: ${{ github.token }}

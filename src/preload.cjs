@@ -1,0 +1,10 @@
+const { contextBridge, ipcRenderer } = require('electron');
+const call = (name) => (...args) => ipcRenderer.invoke(name, ...args);
+const on = (name) => (fn) => ipcRenderer.on(name, (_e, data) => fn(data));
+contextBridge.exposeInMainWorld('api', {
+  init: call('init'), saveConfig: call('config:save'), normalize: call('normalize'), setSources: call('sources'),
+  reconnect: call('reconnect'), kickCheck: call('kick-check'), open: call('open'), onTop: call('on-top'),
+  emoteNames: call('emote-names'), login: call('login'), loginCancel: call('login-cancel'),
+  logout: call('logout'), send: call('send'), moderate: call('moderate'),
+  onChat: on('chat'), onAccounts: on('accounts'), onTwitchCode: on('twitch-code'), onUpdateReady: on('update-ready'), installUpdate: call('update-install'),
+});

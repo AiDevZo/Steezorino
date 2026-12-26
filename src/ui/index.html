@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src https: data:; media-src 'none'">
+<title>Crosschat</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <div id="tabs" role="tablist"></div>
+  <button id="add-tab" class="icon" title="New tab (Ctrl+T)" aria-label="New tab">+</button>
+  <span class="grow"></span>
+  <button id="update" class="main" hidden></button>
+  <button id="add-split" class="ghost">Add split</button>
+  <button id="pin" class="ghost" aria-pressed="false" title="Keep this window above others">Pin on top</button>
+  <button id="settings" class="ghost">Settings</button>
+</header>
+<main id="splits"></main>
+<div id="card" hidden></div>
+<dialog id="dlg"></dialog>
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,162 @@
+import { Connector, openSocket } from './base.js';
+
+// Used only when Kick cannot be asked for its current key.
+const FALLBACK = { key: '34bf7a0ff419a2a775b9', cluster: 'us2' };
+
+// Reads chat from the same public socket the Kick website uses.
+export class KickConnector extends Connector {
+  async connect() {
+    this.status('connecting');
+    const info = await this.lookup();
+    if (this.stopped || !info) return;
+    this.meta = info;
+    this.ctx.emotes.loadKick(info.userId);
+    const url = await this.socketUrl();
+    if (this.stopped) return;
+    let lastSeen = Date.now();
+    this.sock = openSocket(this.ctx, url, {
+      onText: (text) => { lastSeen = Date.now(); this.handle(text); },
+      onClose: () => this.retry('Lost the connection to Kick'),
+    });
+    this.ping = setInterval(() => {
+      if (Date.now() - lastSeen > 120_000) return this.retry('Kick stopped responding');
+      this.sock?.send(JSON.stringify({ event: 'pusher:ping', data: {} }));
+    }, 45_000);
+  }
+
+  cleanup() {
+    clearInterval(this.ping);
+    this.sock?.close();
+    this.sock = null;
+  }
+
+  // Kick changes its connection key from time to time, so ask for the current
+  // one on every connect. The last good answer covers a failed request.
+  async socketUrl() {
+    let found = null;
+    try {
+      const res = await this.ctx.fetch(`${this.ctx.endpoints.kickRealtime}/api/v1/realtime/connection`, {
+        method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ client: { id: crypto.randomUUID(), type: 'web' }, capabilities: { accepted_providers: [{ provider: 'pusher' }] } }),
+      });
+      if (res.ok) found = readKey(await res.json());
+    } catch {}
+    if (this.stopped) return null;
+    if (found) this.ctx.cache.set('kick-key', found);
+    const { key, cluster } = found || this.ctx.cache.get('kick-key') || FALLBACK;
+    return this.ctx.endpoints.kickSocket.replace('{cluster}', cluster).replace('{key}', key);
+  }
+
+  // Kick needs a room number. It never changes, so it is remembered.
+  async lookup() {
+    const saved = this.ctx.cache.get(`kick:${this.channel}`);
+    if (saved) return saved;
+    const url = `${this.ctx.endpoints.kickSite}/api/v2/channels/${encodeURIComponent(this.channel)}`;
+    let data = null;
+    const res = await this.ctx.fetch(url, { headers: { accept: 'application/json' } });
+    if (res.status === 404) { this.status('error', `Kick has no channel called "${this.channel}".`); return null; }
+    if (res.ok) data = await res.json().catch(() => null);
+    if (!data?.chatroom?.id) data = await this.ctx.browserJson(url, false);
+    if (!data?.chatroom?.id) {
+      this.status('error', 'Kick wants to check that you are a person before it shares this channel.', { action: 'kick-check' });
+      return null;
+    }
+    return this.remember(data);
+  }
+
+  remember(data) {
+    const info = { chatroomId: data.chatroom.id, channelId: data.id, userId: data.user_id };
+    this.ctx.cache.set(`kick:${this.channel}`, info);
+    return info;
+  }
+
+  // Opens the page in a visible window so the user can pass Kick's check.
+  async userCheck() {
+    const url = `${this.ctx.endpoints.kickSite}/api/v2/channels/${encodeURIComponent(this.channel)}`;
+    const data = await this.ctx.browserJson(url, true);
+    if (data?.chatroom?.id) { this.remember(data); this.reconnectNow(); }
+  }
+
+  handle(text) {
+    const m = parse(text);
+    const d = typeof m?.data === 'string' ? parse(m.data) : m?.data;
+    const name = String(m?.event || '');
+    if (name === 'pusher:connection_established') {
+      const { chatroomId, channelId } = this.meta;
+      for (const channel of [`chatrooms.${chatroomId}.v2`, `chatroom_${chatroomId}`, `channel_${channelId}`]) {
+        this.sock.send(JSON.stringify({ event: 'pusher:subscribe', data: { auth: '', channel } }));
+      }
+      return;
+    }
+    if (name === 'pusher_internal:subscription_succeeded') { if (/^chatrooms\./.test(m.channel)) this.connected(); return; }
+    if (name === 'pusher:ping') return this.sock.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
+    if (name === 'pusher:error') { if (!d?.code || d.code >= 4000) this.retry(d?.message || 'Kick refused the connection'); return; }
+    if (!d) return;
+
+    switch (name.split('\\').pop()) {
+      case 'ChatMessageEvent': return this.message(this.toMessage(d));
+      case 'MessageDeletedEvent': return this.remove({ id: `ki-${d.message?.id}` });
+      case 'UserBannedEvent': return this.remove({ userId: String(d.user?.id) });
+      case 'ChatroomClearEvent': return this.remove({});
+      case 'SubscriptionEvent':
+        return this.event('sub', d.username, `${d.username} subscribed${d.months > 1 ? ` for ${d.months} months` : ''}`);
+      case 'GiftedSubscriptionsEvent': {
+        const n = d.gifted_usernames?.length || 1;
+        return this.event('sub', d.gifter_username, `${d.gifter_username || 'Someone'} gifted ${n} sub${n === 1 ? '' : 's'}`);
+      }
+      case 'StreamHostEvent':
+        return this.event('raid', d.host_username, `${d.host_username} is hosting with ${d.number_viewers} viewers`);
+      case 'KicksGifted':
+        return this.event('gift', d.sender?.username, `${d.sender?.username} sent ${d.gift?.name || 'a gift'}`,
+          d.gift?.amount ? `${d.gift.amount} Kicks` : null, d.message);
+    }
+  }
+
+  event(eventType, name, eventText, amount = null, text = '') {
+    this.message({
+      id: `ki-ev-${crypto.randomUUID()}`, kind: 'event', eventType, eventText, amount,
+      user: { id: null, name: name || 'Kick', login: name, roles: [] }, parts: kickParts(text || ''),
+    });
+  }
+
+  toMessage(d) {
+    const s = d.sender || {};
+    const types = (s.identity?.badges || []).map((b) => b.type).concat((s.identity?.badges_v2 || []).map((b) => b.name));
+    const roles = [];
+    if (types.includes('broadcaster')) roles.push('host');
+    if (types.includes('moderator')) roles.push('mod');
+    if (types.includes('vip')) roles.push('vip');
+    if (types.includes('subscriber') || types.includes('founder')) roles.push('sub');
+    if (types.includes('verified')) roles.push('verified');
+    return {
+      id: `ki-${d.id}`,
+      ts: Date.parse(d.created_at) || Date.now(),
+      user: { id: String(s.id), name: s.username, login: s.slug || s.username, color: s.identity?.color || null, roles },
+      reply: d.type === 'reply' && d.metadata?.original_sender
+        ? { name: d.metadata.original_sender.username, text: kickPlain(d.metadata.original_message?.content || '') } : null,
+      parts: this.ctx.emotes.apply('kick', this.meta.userId, kickParts(d.content || '')),
+    };
+  }
+}
+
+// The key and cluster end up in a web address, so only plain values pass.
+export function readKey(body) {
+  const c = body?.data?.connections?.find((x) => x.provider === 'pusher')?.credentials;
+  return /^[a-z0-9]{8,64}$/i.test(c?.app_key || '') && /^[a-z0-9-]{1,20}$/i.test(c?.cluster || '')
+    ? { key: c.app_key, cluster: c.cluster } : null;
+}
+
+const EMOTE = /\[emote:(\d+):([^\]]*)\]/g;
+export function kickParts(text) {
+  const parts = [];
+  let pos = 0;
+  for (const m of text.matchAll(EMOTE)) {
+    if (m.index > pos) parts.push({ t: 'text', v: text.slice(pos, m.index) });
+    parts.push({ t: 'emote', name: m[2], url: `https://files.kick.com/emotes/${m[1]}/fullsize` });
+    pos = m.index + m[0].length;
+  }
+  if (pos < text.length) parts.push({ t: 'text', v: text.slice(pos) });
+  return parts;
+}
+const kickPlain = (t) => t.replace(EMOTE, '$2');
+const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
