@@ -1,4 +1,5 @@
 const api = window.api;
+const dock = Boolean(api.dock); // running inside OBS rather than in the window
 const PLATFORMS = {
   twitch: { name: 'Twitch', tag: 'TW', icon: 'https://www.twitch.tv/favicon.ico', hint: 'channel name or link', max: 500 },
   kick: { name: 'Kick', tag: 'KI', icon: 'https://kick.com/favicon.ico', hint: 'channel name or link', max: 500 },
@@ -59,10 +60,28 @@ async function init() {
   if (got.updateReady) showUpdate(got.updateReady);
   version = got.version;
   hasEulerKey = got.hasEulerKey;
+  if (dock) { document.body.classList.add('dock'); api.onConfig(follow); }
   api.onAccounts((a) => { accounts = a; views.forEach((v) => v.drawSend?.()); });
   applySettings();
   render();
   await syncSources();
+}
+
+// In OBS: takes over changes made in the Crosschat window. What is hidden, where
+// messages go, the open tab and the text size stay as they are in the dock.
+const shape = (c) => JSON.stringify([c.tabs.map((t) => [t.id, t.name, t.splits.map((s) => [s.id, s.title, s.sources])]), c.settings.events, c.settings.ignoreUsers, c.settings.ignoreWords]);
+function follow(next) {
+  const before = shape(cfg);
+  const mine = new Map(cfg.tabs.flatMap((t) => t.splits).map((s) => [s.id, s]));
+  for (const s of next.tabs.flatMap((t) => t.splits)) { const m = mine.get(s.id); if (m) { s.hidden = m.hidden; s.noSend = m.noSend; } }
+  next.settings = { ...defaults, ...next.settings, fontSize: S().fontSize };
+  next.active = cfg.active;
+  cfg = next;
+  if (cfg.active !== 'mentions' && !tab()) cfg.active = cfg.tabs[0].id;
+  applySettings();
+  if (shape(cfg) === before) return;
+  render();
+  syncSources();
 }
 
 function applySettings() {
@@ -127,7 +146,7 @@ function onBatch(batch) {
       list.push(data);
       if (list.length > KEEP * 1.2) list.splice(0, list.length - KEEP);
       if (data.hl) { mentions.push(data); mentions = mentions.slice(-KEEP); }
-      if (data.hl && !data.history) ping();
+      if (data.hl && !data.history && !data.replay) ping();
       fresh.push(data);
     } else if (type === 'pin') {
       if (data.pin) pins.set(data.key, data); else pins.delete(data.key);
@@ -153,10 +172,10 @@ function markTabs(list) {
   for (const t of cfg.tabs) {
     for (const s of t.splits) {
       const keys = new Set(s.sources.map(keyOf));
-      for (const m of list) if (!m.history && keys.has(m.key) && !s.hidden.includes(m.key)) put(t.id, m.hl ? 'alert' : 'unread');
+      for (const m of list) if (!m.history && !m.replay && keys.has(m.key) && !s.hidden.includes(m.key)) put(t.id, m.hl ? 'alert' : 'unread');
     }
   }
-  if (list.some((m) => m.hl && !m.history)) put('mentions', 'alert');
+  if (list.some((m) => m.hl && !m.history && !m.replay)) put('mentions', 'alert');
   if (changed) drawTabs();
 }
 
@@ -324,14 +343,14 @@ class Log {
 function drawTabs() {
   const kids = cfg.tabs.map((t) => {
     const el = h('div', {
-      class: `tab ${t.id === cfg.active ? 'on' : unread.get(t.id) || ''}`, role: 'tab', tabIndex: 0, draggable: true, title: 'Double-click to rename',
-      onclick: () => selectTab(t.id), ondblclick: () => renameTab(t, el),
-      onkeydown: (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) selectTab(t.id); if (e.target === el && e.key === 'F2') renameTab(t, el); },
+      class: `tab ${t.id === cfg.active ? 'on' : unread.get(t.id) || ''}`, role: 'tab', tabIndex: 0, draggable: !dock, title: dock ? '' : 'Double-click to rename',
+      onclick: () => selectTab(t.id), ondblclick: () => dock || renameTab(t, el),
+      onkeydown: (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) selectTab(t.id); if (!dock && e.target === el && e.key === 'F2') renameTab(t, el); },
       ondragstart: (e) => e.dataTransfer.setData('app/tab', t.id),
       ondragover: (e) => { if (e.dataTransfer.types.includes('app/tab')) e.preventDefault(); },
       ondrop: (e) => { const id = e.dataTransfer.getData('app/tab'); if (id) { reorder(cfg.tabs, id, t.id); save(); drawTabs(); } },
     }, h('span', {}, t.name),
-    h('button', { class: 'x', title: 'Close tab', 'aria-label': `Close ${t.name}`, onclick: (e) => { e.stopPropagation(); closeTab(t); } }, '×'));
+    dock ? null : h('button', { class: 'x', title: 'Close tab', 'aria-label': `Close ${t.name}`, onclick: (e) => { e.stopPropagation(); closeTab(t); } }, '×'));
     return el;
   });
   kids.push(h('button', {
@@ -390,7 +409,7 @@ function drawMentions(host) {
   const el = h('section', { class: 'split' });
   host.append(el);
   el.append(h('div', { class: 'head' }, h('span', { class: 'title' }, 'Highlights'), h('span', { class: 'grow' }),
-    h('button', { class: 'ghost', onclick: () => openSettings() }, 'Edit highlight words')));
+    dock ? null : h('button', { class: 'ghost', onclick: () => openSettings() }, 'Edit highlight words')));
   const log = new Log(el);
   const start = () => (mentions.length ? log.reset(mentions)
     : log.el.append(h('div', { class: 'm sys' }, 'Messages that contain your highlight words, or come from people you highlight, collect here.')));
@@ -465,6 +484,7 @@ class SplitView {
   }
 
   drawSetup() {
+    if (dock) { this.el.append(h('div', { class: 'setup dim' }, 'Add chats to this tab in the Crosschat window, and they show up here.')); return; }
     const many = tab().splits.length > 1;
     this.el.append(h('div', { class: 'setup' },
       h('h2', {}, 'Which chats go here?'),
@@ -476,11 +496,11 @@ class SplitView {
     const s = this.s;
     this.chips = h('div', { class: 'chips' });
     const head = h('div', {
-      class: 'head', draggable: true, ondragstart: (e) => e.dataTransfer.setData('app/split', s.id),
+      class: 'head', draggable: !dock, ondragstart: (e) => e.dataTransfer.setData('app/split', s.id),
     }, s.title ? h('span', { class: 'title' }, s.title) : null, this.chips, h('span', { class: 'grow' }),
     h('button', { class: 'ghost', title: 'Search (Ctrl+F)', onclick: () => this.find() }, 'Search'),
-    h('button', { class: 'ghost', onclick: () => editSplit(s) }, 'Edit'),
-    h('button', { class: 'x', title: 'Close split', 'aria-label': 'Close split', onclick: () => confirmBox('Close this split?', 'Its channels will be removed from this tab.', 'Close split', () => this.close()) }, '×'));
+    dock ? null : h('button', { class: 'ghost', onclick: () => editSplit(s) }, 'Edit'),
+    dock ? null : h('button', { class: 'x', title: 'Close split', 'aria-label': 'Close split', onclick: () => confirmBox('Close this split?', 'Its channels will be removed from this tab.', 'Close split', () => this.close()) }, '×'));
     this.notes = h('div', { class: 'notes' });
     this.finder = h('div', { class: 'find', hidden: true });
     this.pinBox = h('div', { class: 'pins' });
@@ -553,11 +573,11 @@ class SplitView {
     const p = PLATFORMS[src.platform].name;
     const off = this.s.hidden.includes(key);
     showMenu(e, [
-      [`Close ${p} chat (${label(src)})`, () => this.removeSource(src)],
+      dock ? null : [`Close ${p} chat (${label(src)})`, () => this.removeSource(src)],
       [off ? 'Show in this feed' : 'Hide from this feed', () => { this.s.hidden = off ? this.s.hidden.filter((k) => k !== key) : [...this.s.hidden, key]; save(); this.drawStatus(); this.drawPins(); this.refill(); }],
       ['Reconnect', () => api.reconnect(key)],
       [`Open on ${p}`, () => openChannel(src)],
-    ]);
+    ].filter(Boolean));
   }
 
   removeSource(src) {
@@ -619,7 +639,7 @@ class SplitView {
       this.input = h('input', { type: 'text', maxLength: 500, placeholder: 'Send a message', 'aria-label': 'Message', onkeydown: (e) => this.key(e) });
       kids.push(this.input);
     } else if (this.s.sources.some((x) => accounts[x.platform])) {
-      kids.push(h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: openSettings }, 'Sign in to Twitch or Kick'), ' to send messages.'));
+      kids.push(dock ? h('span', { class: 'hint' }, 'To send messages, sign in from the Crosschat window.') : h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: openSettings }, 'Sign in to Twitch or Kick'), ' to send messages.'));
     } else kids.push(h('span', { class: 'hint' }, 'Reply on the platform:'));
     for (const src of pages) {
       kids.push(h('button', { class: 'ghost', title: `Opens the ${PLATFORMS[src.platform].name} chat in your browser`, onclick: () => openPage(src) }, `Reply on ${PLATFORMS[src.platform].name}`));
@@ -757,7 +777,7 @@ function channelForm(split, okText, onCancel, cancelText = 'Cancel') {
 /* ---------- dialogs ---------- */
 function openDialog(...kids) {
   const d = $('#dlg');
-  d.replaceChildren(...kids);
+  d.replaceChildren(h('div', { class: 'shut' }, h('button', { type: 'button', class: 'x', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDialog }, '×')), ...kids);
   if (!d.open) d.showModal();
   return d;
 }
@@ -784,11 +804,18 @@ function openSettings() {
   const euler = h('input', { type: 'password', placeholder: hasEulerKey ? 'Saved. Paste a new key to replace it.' : 'Euler Stream API key', 'aria-label': 'Euler Stream API key' });
   const eulerBtn = h('button', { class: 'alt-btn', onclick: async () => { await api.eulerKey(euler.value); hasEulerKey = Boolean(euler.value.trim()); eulerBtn.textContent = hasEulerKey ? 'Saved' : 'Removed'; euler.value = ''; } }, 'Save');
 
-  openDialog(
+  const obsBox = h('div');
+  api.obs().then((info) => obsBox.replaceChildren(...obsSteps(info)));
+
+  const done = () => { document.activeElement?.blur(); closeDialog(); render(); };
+  const d = openDialog(
     h('h2', {}, 'Settings'),
     h('h3', {}, 'Accounts for sending and mod tools'),
     h('p', {}, 'Reading chat needs no account. Sign in to send messages and use mod tools.'),
     accountBox,
+    h('h3', {}, 'OBS dock'),
+    h('p', {}, 'Puts your chat inside OBS. You only do this once.'),
+    obsBox,
     h('h3', {}, 'Appearance'),
     h('label', { class: 'opt' }, 'Text size', h('input', { type: 'range', min: 11, max: 26, value: s.fontSize, oninput: (e) => { s.fontSize = Number(e.target.value); size.textContent = `${s.fontSize}px`; changed(); } }), size),
     check('timestamps', 'Show the time beside messages'),
@@ -805,9 +832,62 @@ function openSettings() {
     h('p', {}, 'TikTok chat uses a free service that limits how often you can connect. If Crosschat says you reached the limit, make a free key at ',
       h('button', { class: 'link', onclick: () => api.open('https://www.eulerstream.com') }, 'eulerstream.com'), ' and paste it here.'),
     h('div', { class: 'line' }, euler, eulerBtn),
-    h('div', { class: 'btns' }, h('button', { class: 'main', onclick: () => { document.activeElement?.blur(); closeDialog(); render(); } }, 'Done'), h('span', { class: 'dim' }, `Version ${version}`)),
+    h('div', { class: 'btns' }, h('button', { class: 'main', onclick: done }, 'Done'), h('span', { class: 'dim' }, `Version ${version}`)),
   );
+  $('.shut .x', d).onclick = done;
 }
+
+// Small line icons, drawn on a 16 by 16 grid.
+const LINES = {
+  copy: 'M6 6h7.500v7.500H6zM10 6V2.500H2.500V10H6',
+  done: 'M3 8.500l3.200 3.200L13 4.800',
+  reset: 'M13 8a5 5 0 1 1-1.500-3.600M13 2v3h-3',
+};
+function lineIcon(name) {
+  const el = svg('svg', { viewBox: '0 0 16 16', class: 'line-icon', 'aria-hidden': 'true' });
+  el.append(svg('path', { d: LINES[name], fill: 'none', stroke: 'currentColor', 'stroke-width': 1.500, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  return el;
+}
+
+// The address is never put on screen, not even under the blur, because Settings
+// may be open on stream. What is blurred is a stand-in.
+function obsSteps(info) {
+  if (info.error) return [h('div', { class: 'err' }, info.error)];
+  let { url } = info;
+  const note = h('div', { class: 'dim', role: 'status' });
+  const copy = h('button', { class: 'tool', title: 'Copy the address', 'aria-label': 'Copy the address' }, lineIcon('copy'));
+  copy.addEventListener('click', async () => {
+    await api.copy(url);
+    copy.replaceChildren(lineIcon('done'));
+    note.textContent = 'Copied. Paste it into OBS.';
+    setTimeout(() => copy.replaceChildren(lineIcon('copy')), 1500);
+  });
+  const reset = h('button', { class: 'tool', title: 'Reset the address', 'aria-label': 'Reset the address' }, lineIcon('reset'));
+  const calm = () => { reset.classList.remove('sure'); reset.replaceChildren(lineIcon('reset')); };
+  let timer;
+  reset.addEventListener('click', async () => {
+    clearTimeout(timer);
+    if (!reset.classList.contains('sure')) {
+      reset.classList.add('sure');
+      reset.replaceChildren(lineIcon('reset'), 'Click again to reset');
+      note.textContent = 'The old address stops working, so you will need to paste the new one into OBS.';
+      timer = setTimeout(() => { calm(); note.textContent = ''; }, 6000);
+      return;
+    }
+    calm();
+    ({ url } = await api.obsReset());
+    note.textContent = 'You have a new address. Copy it, then replace the old one in OBS under Docks > Custom Browser Docks.';
+  });
+  return [h('ol', { class: 'steps' },
+    h('li', {}, 'In OBS, open the Docks menu at the top and choose Custom Browser Docks'),
+    h('li', {}, 'Dock Name: type this', h('div', { class: 'opt' }, h('code', {}, 'Crosschat'), copyButton('Crosschat'))),
+    h('li', {}, 'URL: copy your private address and paste it', h('div', { class: 'opt' },
+      h('span', { class: 'secret', role: 'img', 'aria-label': 'Your private address, hidden' }, 'private-address-hidden-here'), copy, reset), note),
+    h('li', {}, 'Click Apply, then drag the new window to where you want it in OBS')),
+  h('p', {}, 'Keep Crosschat open while you stream. The dock shows the same tabs as this window. If your address is ever seen by someone else, press the reset button beside it.')];
+}
+
+const copyButton = (value) => { const b = h('button', { class: 'alt-btn', onclick: async () => { await api.copy(value); b.textContent = 'Copied'; } }, 'Copy'); return b; };
 
 const signedIn = (p, redraw) => h('div', { class: 'opt' }, h('b', { class: p }, PLATFORMS[p].name), `Signed in as ${accounts[p].name}`,
   h('button', { class: 'alt-btn', onclick: async () => { await api.logout(p); accounts[p].name = null; redraw(); } }, 'Sign out'));
@@ -882,7 +962,6 @@ function accountRow(p, redraw) {
 
   function drawSetup() {
     const c = SETUP[p];
-    const copy = (value) => { const b = h('button', { class: 'alt-btn', onclick: async () => { await api.copy(value); b.textContent = 'Copied'; } }, 'Copy'); return b; };
     const wait = h('div');
     const drawWait = () => {
       const rows = Object.entries(c.codes).map(([k, text]) => {
@@ -909,7 +988,7 @@ function accountRow(p, redraw) {
       h('ol', { class: 'steps' },
         h('li', {}, h('button', { class: 'main', onclick: () => api.open(c.url) }, `Open ${name}`)),
         ...c.steps().map(([text, value, ticks]) => h('li', {}, text,
-          value ? h('div', { class: 'opt' }, h('code', {}, value), copy(value)) : '',
+          value ? h('div', { class: 'opt' }, h('code', {}, value), copyButton(value)) : '',
           ticks ? h('ul', { class: 'ticks' }, ...ticks.map(([box, why]) => h('li', {}, h('b', {}, box), h('span', { class: 'why' }, why)))) : '')),
         h('li', {}, 'Copy the codes below from that page. Crosschat notices each one as you copy it, then signs you in.', wait)));
   }
@@ -980,12 +1059,13 @@ function showCard(m, e) {
       i.failed && 'Details are not available right now.',
     ];
     facts.replaceChildren(...rows.filter(Boolean).map((t) => h('div', {}, t)));
-    if (i.needSignIn) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { hideCard(); openSettings(); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
+    if (i.needSignIn && !dock) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { hideCard(); openSettings(); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
   };
 
   const notes = h('textarea', { placeholder: 'Only you can see this', 'aria-label': `Notes about ${u.name}`, value: cfg.notes?.[key] || '', maxLength: 1000,
     oninput: () => { cfg.notes ??= {}; if (notes.value.trim()) cfg.notes[key] = notes.value; else delete cfg.notes[key]; save(); } });
   notes.hidden = !notes.value;
+  notes.readOnly = dock;
   const past = h('div', { class: 'past' }, (history.get(m.key) || []).filter(c.matches_).slice(-100).map(drawMessage));
   c.add = (list) => {
     const at = past.scrollHeight - past.scrollTop - past.clientHeight < 30;
@@ -1016,8 +1096,8 @@ function showCard(m, e) {
   });
 
   c.append(head,
-    h('div', { class: 'acts' }, tick('ignoreUsers', 'Hide messages'), tick('noHighlightUsers', 'Ignore highlights'), tick('highlightUsers', 'Always highlight'),
-      h('button', { class: 'link', onclick: () => { notes.hidden = false; notes.focus(); } }, notes.value ? 'Notes' : 'Add notes'),
+    h('div', { class: 'acts' }, dock ? null : [tick('ignoreUsers', 'Hide messages'), tick('noHighlightUsers', 'Ignore highlights'), tick('highlightUsers', 'Always highlight')],
+      dock ? null : h('button', { class: 'link', onclick: () => { notes.hidden = false; notes.focus(); } }, notes.value ? 'Notes' : 'Add notes'),
       h('button', { class: 'link', onclick: () => api.open(page) }, 'Open profile')),
     notes, modTools(m) || '', past);
   document.body.append(c);
@@ -1043,7 +1123,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { hideCard(); hideMenu(); }
   if (!(e.ctrlKey || (mac && e.metaKey)) || $('#dlg').open) return;
   const all = [...cfg.tabs.map((t) => t.id), 'mentions'];
-  if (e.key === 't') { e.preventDefault(); addTab(); }
+  if (e.key === 't' && !dock) { e.preventDefault(); addTab(); }
   else if (e.key === 'f') { e.preventDefault(); const v = views.find((x) => x.el?.contains(document.activeElement)) || views[0]; v?.find?.(); }
   else if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); selectTab(all[(all.indexOf(cfg.active) + (e.shiftKey ? -1 : 1) + all.length) % all.length]); }
   else if (/^[1-9]$/.test(e.key) && all[e.key - 1]) selectTab(all[e.key - 1]);

@@ -8,6 +8,7 @@ import { People } from './people.js';
 import { Badges } from './badges.js';
 import { Store } from './store.js';
 import { normalizeChannel } from './channels.js';
+import { Dock } from './dock.js';
 import { SetupWatcher, clipboardCode } from './setup.js';
 import { startUpdates, RELEASES } from './updates.js';
 
@@ -37,11 +38,12 @@ let secrets;
 let accounts;
 let updates;
 let updateReady = null;
+let dock;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => { hub?.stop(); for (const s of [config, cache, secrets]) s?.flush(); });
+app.on('before-quit', () => { hub?.stop(); dock?.stop(); for (const s of [config, cache, secrets]) s?.flush(); });
 
 app.whenReady().then(() => {
   const dir = app.getPath('userData');
@@ -55,7 +57,10 @@ app.whenReady().then(() => {
   });
 
   const fetch = (url, opts) => net.fetch(url, { signal: AbortSignal.timeout(20_000), ...opts });
-  const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
+  const send = (channel, data) => {
+    if (win && !win.isDestroyed()) win.webContents.send(channel, data);
+    if (channel === 'chat' || channel === 'accounts') dock?.push(channel, data);
+  };
   const emotes = new Emotes(fetch);
   accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); } });
   const badges = new Badges({ accounts, endpoints });
@@ -76,7 +81,20 @@ app.whenReady().then(() => {
     send('setup-code', { platform: p, kind });
   };
   const watcher = new SetupWatcher(() => clipboard.readText(), (p, hit) => { gotCode(p, hit); if (hit.kind === 'secret') clipboard.clear(); });
-  registerIpc(emotes, watcher, people, gotCode);
+  const calls = registerIpc(emotes, watcher, people, gotCode);
+  // What the OBS dock may ask for. Sign-in, setup and settings stay in the window.
+  const forDock = new Set(['emote-names', 'person', 'send', 'moderate', 'reconnect', 'kick-check', 'open', 'copy']);
+  dock = new Dock({
+    dir, config, port: dev?.dockPort, ui: path.dirname(UI),
+    hello: () => ({ pins: hub.pins() }),
+    call: (fn, args) => {
+      if (fn === 'init') return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin' };
+      if (fn === 'statuses') return hub.statuses();
+      if (!forDock.has(fn)) throw new Error('blocked');
+      return calls[fn](...args);
+    },
+  });
+  dock.start();
   createWindow();
   updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onReady: (v) => { updateReady = v; send('update-ready', v); } });
 });
@@ -102,17 +120,23 @@ function openUrl(url) {
 }
 
 function registerIpc(emotes, watcher, people, gotCode) {
-  const handle = (name, fn) => ipcMain.handle(name, (e, ...args) => {
-    if (e.senderFrame !== win?.webContents.mainFrame) throw new Error('blocked');
-    return fn(...args);
-  });
+  const calls = {};
+  const handle = (name, fn) => {
+    calls[name] = fn;
+    ipcMain.handle(name, (e, ...args) => {
+      if (e.senderFrame !== win?.webContents.mainFrame) throw new Error('blocked');
+      return fn(...args);
+    });
+  };
   // Errors come back as plain text the window can show.
   const attempt = async (fn) => { try { await fn(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } };
 
   handle('init', () => ({
     config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin',
   }));
-  handle('config:save', (ui) => config.set('ui', ui));
+  handle('config:save', (ui) => { config.set('ui', ui); dock.push('config', ui); });
+  handle('obs', () => dock.info());
+  handle('obs-reset', () => dock.reset());
   handle('normalize', (p, v) => normalizeChannel(p, v));
   handle('sources', (list) => { hub.setSources(list); return hub.statuses(); });
   handle('reconnect', (key) => hub.reconnect(key));
@@ -147,6 +171,7 @@ function registerIpc(emotes, watcher, people, gotCode) {
     if (!c) throw new Error('This channel is not open.');
     return accounts.send(c.platform, c.meta, String(text).slice(0, 500));
   }));
+  return calls;
 }
 
 // Loads a JSON address in a real browser window. With show = true the user can

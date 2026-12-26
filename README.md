@@ -10,6 +10,7 @@ Twitch, Kick, YouTube and TikTok live chat in one window.
 - `src/main/connectors/` - one file per platform
 - `src/main/accounts.js` - Twitch and Kick sign-in and sending
 - `src/main/emotes.js` - 7TV, BetterTTV and FrankerFaceZ
+- `src/main/dock.js` - the OBS dock (Settings > OBS dock has the steps)
 - `src/ui/` - the window
 
 ## Releasing
