@@ -75,6 +75,8 @@ jobs:
           } > notes.md
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Steezorino ${TAG#v}" --notes-file notes.md
           gh release upload "$TAG" --clobber Steezorino-Windows.exe Steezorino-Windows.exe.blockmap
+          # Keeps the Mac link working until this version's Mac app is built.
+          gh release download --pattern Steezorino-Mac.dmg && gh release upload "$TAG" --clobber Steezorino-Mac.dmg || true
           gh release upload "$TAG" --clobber latest.yml
           gh release edit "$TAG" --draft=false --latest --title "Steezorino ${TAG#v}" --notes-file notes.md
 
