@@ -107,8 +107,11 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 /* Input */
 .send { border-top: 1px solid var(--line); padding: 6px 8px; flex: none; display: flex; gap: 6px; align-items: center; }
 .send input { flex: 1; min-width: 0; }
-.to { padding: 3px 7px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
-.to[aria-pressed=false] { color: var(--dim); font-weight: 400; border-color: var(--line); }
+.to { padding: 4px 6px; min-height: 30px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; display: inline-flex; align-items: center; }
+.to .plat { width: 20px; height: 20px; object-fit: contain; }
+.to[aria-pressed=false] { color: var(--dim); font-weight: 400; border: 1px dashed var(--line); }
+.to[aria-pressed=false] .tag { color: inherit; }
+.to[aria-pressed=false] .plat { filter: grayscale(1); opacity: .35; }
 input[type=text], input[type=password], input[type=search], textarea, select { background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 6px 9px; }
 input:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .hint { flex: 1; color: var(--dim); font-size: 12px; padding: 5px 2px; }
@@ -148,6 +151,9 @@ code { font-family: Consolas, monospace; user-select: all; }
 .steps li { padding: 4px 0; color: var(--text); }
 .steps li::marker { color: var(--accent); font-weight: 700; }
 .steps .opt { padding: 2px 0; }
+.steps .ticks { margin: 2px 0; padding-left: 22px; list-style: '✓  '; }
+.steps .ticks li { padding: 1px 0; }
+.steps .why { color: var(--dim); margin-left: 8px; }
 .steps .line { margin-top: 2px; }
 .wait { padding: 6px 0 0; color: var(--dim); }
 .wait.got { color: var(--ok); }

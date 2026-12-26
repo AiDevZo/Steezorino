@@ -210,9 +210,8 @@ function drawParts(parts) {
 
 // Each platform's own site icon. Falls back to letters if it cannot load.
 const noIcon = new Set();
-function platformMark(m) {
+function platformMark(m, title = `${PLATFORMS[m.platform].name}: ${label(m)}`) {
   const p = PLATFORMS[m.platform];
-  const title = `${p.name}: ${label(m)}`;
   const letters = () => h('span', { class: `tag ${m.platform}`, title }, p.tag);
   if (noIcon.has(m.platform)) return letters();
   const img = h('img', { class: 'plat', alt: p.name, title, src: p.icon });
@@ -610,10 +609,12 @@ class SplitView {
       for (const src of can) {
         const key = keyOf(src);
         const on = !this.s.noSend.includes(key);
+        const where = `${PLATFORMS[src.platform].name} (${src.channel})`;
+        const title = `${on ? 'Sending' : 'Not sending'} to ${where} as ${accounts[src.platform].name}\nClick to turn ${on ? 'off' : 'on'}`;
         kids.push(h('button', {
-          class: `to ${src.platform}`, 'aria-pressed': on, title: `${on ? 'Sending' : 'Not sending'} to ${PLATFORMS[src.platform].name} (${src.channel}) as ${accounts[src.platform].name}`,
+          class: `to ${src.platform}`, 'aria-pressed': on, 'aria-label': `Send to ${where}`, title,
           onclick: () => { this.s.noSend = on ? [...this.s.noSend, key] : this.s.noSend.filter((k) => k !== key); save(); const v = this.input.value; this.drawSend(); this.input.value = v; this.input.focus(); },
-        }, PLATFORMS[src.platform].tag));
+        }, platformMark(src, title)));
       }
       this.input = h('input', { type: 'text', maxLength: 500, placeholder: 'Send a message', 'aria-label': 'Message', onkeydown: (e) => this.key(e) });
       kids.push(this.input);
@@ -812,7 +813,8 @@ const signedIn = (p, redraw) => h('div', { class: 'opt' }, h('b', { class: p }, 
   h('button', { class: 'alt-btn', onclick: async () => { await api.logout(p); accounts[p].name = null; redraw(); } }, 'Sign out'));
 
 // One-time setup per platform: what to type on their site, and what to copy back.
-// Each step is [what to do, text to copy (optional)], in the order of their form.
+// Each step is [what to do, text to copy (optional), boxes to tick and why (optional)],
+// in the order of their form and in their wording.
 const SETUP = {
   twitch: {
     url: 'https://dev.twitch.tv/console/apps/create',
@@ -835,8 +837,12 @@ const SETUP = {
       ['Description: paste this', 'My personal chat app'],
       ['Redirect URL: paste this exactly', accounts.kickRedirect],
       ['Enable webhooks: leave it off'],
-      ['Scopes: tick the ones for reading user information, sending chat messages, banning users and moderating chat messages. Leave the rest off'],
-      ['Click Create App. Kick then shows a page with your codes'],
+      ['Scopes requested: tick exactly these three. Read user information is already ticked. Leave the others empty', '', [
+        ['Write to chat feed', 'to send messages'],
+        ['Execute moderation actions for moderators', 'to ban and time out'],
+        ['Execute moderation actions on chat messages', 'to delete messages'],
+      ]],
+      ['Click Create app. Kick then shows a page with your codes'],
     ],
     codes: { id: 'Client ID', secret: 'Client Secret' },
   },
@@ -902,7 +908,9 @@ function accountRow(p, redraw) {
       h('p', {}, c.intro),
       h('ol', { class: 'steps' },
         h('li', {}, h('button', { class: 'main', onclick: () => api.open(c.url) }, `Open ${name}`)),
-        ...c.steps().map(([text, value]) => h('li', {}, text, value ? h('div', { class: 'opt' }, h('code', {}, value), copy(value)) : '')),
+        ...c.steps().map(([text, value, ticks]) => h('li', {}, text,
+          value ? h('div', { class: 'opt' }, h('code', {}, value), copy(value)) : '',
+          ticks ? h('ul', { class: 'ticks' }, ...ticks.map(([box, why]) => h('li', {}, h('b', {}, box), h('span', { class: 'why' }, why)))) : '')),
         h('li', {}, 'Copy the codes below from that page. Crosschat notices each one as you copy it, then signs you in.', wait)));
   }
 
