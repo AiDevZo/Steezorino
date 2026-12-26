@@ -20,7 +20,7 @@ test('the OBS dock answers only its own page', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dock-'));
   const saved = {};
   const calls = [];
-  const make = () => new Dock({ dir, port: PORT, ui: fileURLToPath(new URL('../src/ui', import.meta.url)), config: { get: (k) => saved[k], set: (k, v) => { saved[k] = v; } }, hello: () => ({ pins: [] }), call: async (fn, args) => { calls.push([fn, args]); return 'yes'; } });
+  const make = () => new Dock({ dir, port: PORT, ui: fileURLToPath(new URL('../src/ui', import.meta.url)), config: { get: (k) => saved[k], set: (k, v) => { saved[k] = v; } }, replay: () => [], call: async (fn, args) => { calls.push([fn, args]); return 'yes'; } });
   const dock = make();
   dock.start();
   t.after(() => dock.stop());

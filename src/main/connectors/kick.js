@@ -20,9 +20,9 @@ export class KickConnector extends Connector {
       onClose: () => this.retry('Lost the connection to Kick'),
     });
     this.ping = setInterval(() => {
-      if (Date.now() - lastSeen > 120_000) return this.retry('Kick stopped responding');
+      if (Date.now() - lastSeen > 60_000) return this.retry('Kick stopped responding');
       this.sock?.send(JSON.stringify({ event: 'pusher:ping', data: {} }));
-    }, 45_000);
+    }, 20_000);
   }
 
   cleanup() {

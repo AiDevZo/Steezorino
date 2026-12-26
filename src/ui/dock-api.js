@@ -1,5 +1,5 @@
 // Stands in for the desktop bridge when the page runs inside OBS. The dock
-// follows the Crosschat window: it shows the same tabs and channels, and keeps
+// follows the Steezorino window: it shows the same tabs and channels, and keeps
 // only its own open tab and text size.
 (() => {
   const call = (fn) => async (...args) => {
@@ -8,7 +8,7 @@
     if (error) throw new Error(error);
     return value;
   };
-  const attempt = (fn) => async (...args) => { try { return await call(fn)(...args); } catch { return { ok: false, error: 'Crosschat is closed.' }; } };
+  const attempt = (fn) => async (...args) => { try { return await call(fn)(...args); } catch { return { ok: false, error: 'Steezorino is closed.' }; } };
   const nothing = async () => {};
   const own = () => { try { return JSON.parse(localStorage.getItem('dock')) || {}; } catch { return {}; } };
 

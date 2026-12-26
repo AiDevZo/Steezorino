@@ -12,7 +12,7 @@ export class TikTokConnector extends Connector {
     const key = this.ctx.eulerKey();
     const conn = new lib.TikTokLiveConnection(this.channel, { ...(key ? { apiKey: key } : {}), processInitialData: true, enableExtendedGiftInfo: false });
     this.conn = conn;
-    const mine = (fn) => (d) => { if (this.conn === conn && !this.stopped) fn(d); };
+    const mine = (fn) => (d) => { if (this.conn === conn && !this.stopped) try { fn(d); } catch (e) { console.error('Skipped a TikTok message:', e.message); } };
 
     conn.on('chat', mine((d) => this.message({
       id: id(d), ts: when(d), user: user(d.user), parts: tiktokParts(d.comment ?? d.content ?? '', d.emotes),

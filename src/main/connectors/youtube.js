@@ -46,11 +46,14 @@ export class YouTubeConnector extends Connector {
       if (this.stale(run)) return;
       if (!live) return this.offline('The stream ended. Checking every minute.', OFFLINE_MS);
       if (first) this.connected();
-      for (const a of live.actions || []) this.action(a, first);
+      for (const a of live.actions || []) try { this.action(a, first); } catch (e) { console.error('Skipped a YouTube message:', e.message); }
+      const busy = live.actions?.length > 0;
       first = false;
       const n = nextOf(live);
       next = n?.token;
-      await this.sleep(Math.min(Math.max(n?.wait || 3000, 1000), 10_000));
+      // YouTube suggests up to 10 seconds because its own page is also told when
+      // to look. Without that, waiting so long would leave chat behind.
+      await this.sleep(Math.min(Math.max(n?.wait || 3000, 1000), busy ? 2000 : 4000));
     }
     if (!this.stale(run)) this.offline('The stream ended. Checking every minute.', OFFLINE_MS);
   }

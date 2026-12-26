@@ -5,20 +5,19 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 // Shows the chat inside OBS. OBS can dock any web page, so this serves the
-// Crosschat window as one, to this computer only.
+// Steezorino window as one, to this computer only.
 //
 // Any site or program here could try the port, so every address starts with a
 // random key, and requests that name another host or come from another page are
-// refused. OBS is given a small file that waits for Crosschat, then opens the
+// refused. OBS is given a small file that waits for Steezorino, then opens the
 // page, so it does not matter which of the two starts first.
 const FILES = { '': ['index.html', 'text/html'], 'app.js': ['app.js', 'text/javascript'], 'style.css': ['style.css', 'text/css'], 'dock-api.js': ['dock-api.js', 'text/javascript'] };
-const REPLAY = 400; // recent updates a newly opened dock is given
+const BEHIND = 4_000_000; // unread bytes after which a stuck dock is dropped; it reloads by itself
 
 export class Dock {
-  constructor({ dir, ui, config, port = 37146, call, hello }) {
-    Object.assign(this, { ui, config, port, call, hello });
+  constructor({ dir, ui, config, port = 37146, call, replay }) {
+    Object.assign(this, { ui, config, port, call, replay });
     this.dir = dir;
-    this.recent = [];
     this.clients = new Set();
     if (!/^[\w-]{32}$/.test(config.get('dockKey') || '') || !/^[a-f0-9]{16}$/.test(config.get('dockId') || '')) this.newAddress();
     this.error = '';
@@ -49,7 +48,7 @@ export class Dock {
 
   start() {
     this.server = http.createServer((q, r) => this.serve(q, r).catch(() => { if (!r.headersSent) r.writeHead(500); r.end(); }));
-    this.server.on('error', (e) => { this.error = e.code === 'EADDRINUSE' ? 'Another program is using the OBS dock\'s port. Close it, then restart Crosschat.' : `The OBS dock could not start: ${e.message}`; });
+    this.server.on('error', (e) => { this.error = e.code === 'EADDRINUSE' ? 'Another program is using the OBS dock\'s port. Close it, then restart Steezorino.' : `The OBS dock could not start: ${e.message}`; });
     this.server.listen(this.port, '127.0.0.1');
     this.writeFile();
     this.beat = setInterval(() => { for (const r of this.clients) r.write(':\n\n'); }, 20_000);
@@ -59,13 +58,9 @@ export class Dock {
   info() { return { url: pathToFileURL(this.file).href, error: this.error }; }
 
   push(name, data) {
-    if (name === 'chat') {
-      this.recent.push(...data.filter((x) => x.type === 'message' || x.type === 'remove'));
-      if (this.recent.length > REPLAY * 1.5) this.recent.splice(0, this.recent.length - REPLAY);
-    }
     if (!this.clients.size) return;
     const text = frame(name, data);
-    for (const r of this.clients) r.write(text);
+    for (const r of this.clients) if (r.writableLength > BEHIND) r.destroy(); else r.write(text);
   }
 
   allowed(q) {
@@ -96,9 +91,7 @@ export class Dock {
     if (name === 'events') {
       if (this.clients.size >= 10) return refuse(503);
       r.writeHead(200, { ...head, 'Content-Type': 'text/event-stream' });
-      const { pins } = this.hello();
-      const old = this.recent.map((x) => (x.type === 'message' ? { type: 'message', data: { ...x.data, replay: true } } : x));
-      r.write(frame('chat', [...old, ...pins.map((data) => ({ type: 'pin', data }))]));
+      r.write(frame('chat', this.replay()));
       this.clients.add(r);
       r.on('close', () => this.clients.delete(r));
       return;
@@ -118,11 +111,11 @@ const frame = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n
 
 const LOOK = `<!doctype html>
 <meta charset="utf-8">
-<title>Crosschat</title>
+<title>Steezorino</title>
 <style>body{margin:0;height:100vh;display:grid;place-items:center;background:#141416;color:#9a9aa5;font:14px "Segoe UI",system-ui,sans-serif;text-align:center}</style>`;
-const RESET_PAGE = `${LOOK}\n<p>This address was reset. Copy the new one from Settings in Crosschat.</p>\n`;
+const RESET_PAGE = `${LOOK}\n<p>This address was reset. Copy the new one from Settings in Steezorino.</p>\n`;
 const waitingPage = (url) => `${LOOK}
-<p>Open Crosschat and your chat appears here.</p>
+<p>Open Steezorino and your chat appears here.</p>
 <script>
 const url = ${JSON.stringify(url)};
 (function check() {

@@ -77,8 +77,8 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .pin-text a { color: #7db7ff; }
 @media (prefers-reduced-motion: reduce) { .pin { transition: none; } }
 
-/* One message */
-.m { padding: 2px 10px; overflow-wrap: anywhere; }
+/* One message. Containment keeps a loading emote from disturbing other rows. */
+.m { contain: layout style; padding: 2px 10px; overflow-wrap: anywhere; }
 .alt .m.odd { background: #19191c; }
 .m:hover { background: var(--hover) !important; }
 .m.old { opacity: .6; }
@@ -132,7 +132,7 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .alt-btn:hover { background: #3a3a42; }
 
 /* Dialogs and user card */
-dialog { background: var(--bar); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 22px 24px; width: min(600px, 94vw); max-height: 88vh; overflow-y: auto; }
+dialog { background: var(--bar); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 22px 46px 22px 24px; width: min(620px, 94vw); max-height: 88vh; overflow-y: auto; }
 dialog::backdrop { background: #0009; }
 dialog h3 { font-size: 14px; margin: 22px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 dialog h2 + h3 { border: 0; padding: 0; margin-top: 14px; }
@@ -182,11 +182,13 @@ code { font-family: Consolas, monospace; user-select: all; }
 
 /* The X stays in the corner while a long dialog scrolls */
 .shut { position: sticky; top: 0; height: 0; z-index: 1; display: flex; justify-content: flex-end; }
-.shut .x { opacity: 1; flex: none; width: 32px; height: 32px; margin: -6px -8px 0 0; line-height: 30px; font-size: 22px; background: var(--bar); color: var(--text); }
+.shut .x { opacity: 1; flex: none; width: 32px; height: 32px; margin: -8px -38px 0 0; line-height: 30px; font-size: 22px; background: var(--bar); color: var(--text); }
 .shut .x:hover { background: var(--line); }
 
 .secret { font-family: Consolas, monospace; filter: blur(5px); user-select: none; padding: 3px 6px; overflow: hidden; white-space: nowrap; }
-.tool { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 7px; background: var(--line); }
+.secret:hover { filter: blur(4px); background: var(--line); }
+.secret.shown { filter: none; user-select: text; white-space: normal; overflow-wrap: anywhere; text-align: left; min-width: 0; }
+.tool { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 7px; background: var(--line); }
 .tool:hover { color: var(--accent); }
 .tool.sure { background: #b3323c; color: #fff; }
 .line-icon { width: 16px; height: 16px; flex: none; }
@@ -194,9 +196,9 @@ code { font-family: Consolas, monospace; user-select: all; }
 /* Inside OBS */
 .dock #add-tab, .dock #update, .dock #add-split, .dock #pin, .dock #settings { display: none; }
 .dock .tab { padding-right: 14px; }
-.dock.lost::before { content: 'Crosschat is closed. Your chat comes back when you open it.'; padding: 6px 10px; background: var(--accent); color: #1a1200; font-weight: 600; }
+.dock.lost::before { content: 'Steezorino is closed. Your chat comes back when you open it.'; padding: 6px 10px; background: var(--accent); color: #1a1200; font-weight: 600; }
 .dock.ended > * { display: none !important; }
-.dock.ended::before { content: 'This address was reset. Copy the new one from Settings in Crosschat.'; margin: auto; padding: 20px; text-align: center; color: var(--dim); }
+.dock.ended::before { content: 'This address was reset. Copy the new one from Settings in Steezorino.'; margin: auto; padding: 20px; text-align: center; color: var(--dim); }
 .dock .send { flex-wrap: wrap; }
 .dock .send input { flex-basis: 120px; }
 @media (max-width: 460px) {

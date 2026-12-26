@@ -6,7 +6,8 @@ const PLATFORMS = {
   youtube: { name: 'YouTube', tag: 'YT', icon: 'https://www.youtube.com/favicon.ico', hint: '@handle, channel or stream link' },
   tiktok: { name: 'TikTok', tag: 'TT', icon: 'https://www.tiktok.com/favicon.ico', hint: '@username or link' },
 };
-const KEEP = 600; // messages kept per channel and shown per split
+const KEEP = 600; // messages kept per channel
+const LIVE = 200; // messages drawn while following; older ones are drawn on scrolling up
 
 const $ = (s, el = document) => el.querySelector(s);
 function h(tag, props = {}, ...kids) {
@@ -27,7 +28,7 @@ const keyOf = (s) => `${s.platform}:${s.channel}`;
 
 /* ---------- state ---------- */
 const defaults = {
-  fontSize: 14, timestamps: true, alternate: true, events: true, sound: false, onTop: false,
+  fontSize: 14, timestamps: true, alternate: true, events: true, sound: false, onTop: false, tray: false, moving: true,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 let cfg;
@@ -64,12 +65,13 @@ async function init() {
   api.onAccounts((a) => { accounts = a; views.forEach((v) => v.drawSend?.()); });
   applySettings();
   render();
+  if (got.recent?.length) onBatch(got.recent); // after a restart of the window
   await syncSources();
 }
 
-// In OBS: takes over changes made in the Crosschat window. What is hidden, where
+// In OBS: takes over changes made in the Steezorino window. What is hidden, where
 // messages go, the open tab and the text size stay as they are in the dock.
-const shape = (c) => JSON.stringify([c.tabs.map((t) => [t.id, t.name, t.splits.map((s) => [s.id, s.title, s.sources])]), c.settings.events, c.settings.ignoreUsers, c.settings.ignoreWords]);
+const shape = (c) => JSON.stringify([c.settings.moving, c.tabs.map((t) => [t.id, t.name, t.splits.map((s) => [s.id, s.title, s.sources])]), c.settings.events, c.settings.ignoreUsers, c.settings.ignoreWords]);
 function follow(next) {
   const before = shape(cfg);
   const mine = new Map(cfg.tabs.flatMap((t) => t.splits).map((s) => [s.id, s]));
@@ -90,6 +92,7 @@ function applySettings() {
   $('#splits').classList.toggle('alt', S().alternate);
   $('#pin').setAttribute('aria-pressed', S().onTop);
   api.onTop(S().onTop);
+  api.tray?.(S().tray);
   compileRules();
 }
 
@@ -132,6 +135,14 @@ function ping() {
 }
 
 /* ---------- incoming updates ---------- */
+let stale = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !stale) return;
+  stale = false;
+  for (const v of views) v.catchUp?.();
+});
+window.addEventListener('online', () => api.wake?.());
+
 function onBatch(batch) {
   const fresh = [];
   for (const { type, data } of batch) {
@@ -154,7 +165,8 @@ function onBatch(batch) {
     } else if (type === 'remove') remove(data, fresh);
   }
   if (!fresh.length) return;
-  for (const v of views) v.add(fresh);
+  // Nothing is drawn while the window cannot be seen. It catches up when shown.
+  if (document.hidden) stale = true; else for (const v of views) v.add(fresh);
   for (const c of cards) { const mine = fresh.filter(c.matches_); if (mine.length) c.add(mine); }
   markTabs(fresh);
 }
@@ -205,13 +217,18 @@ function nameColor(user) {
   return out;
 }
 
+// Emote sites keep a still picture beside each moving one.
+const still = (url) => url.replace(/(\/\dx)\.webp$/, '$1_static.webp').replace(/(emoticons\/v2\/[^/]+)\/default\//, '$1/static/').replace(/(betterttv\.net\/emote\/[^/]+)\/(\dx)$/, '$1/static/$2.webp');
 const LINK = /\b((?:https?:\/\/|www\.)[^\s<>"]+[^\s<>".,!?;:)\]'])/gi;
 function drawParts(parts) {
   const out = [];
   for (const p of parts) {
     if (p.t === 'emote') {
-      const img = h('img', { class: `emo${p.over ? ' over' : ''}`, alt: p.name, title: p.name, loading: 'lazy', src: p.url || '' });
-      img.addEventListener('error', () => img.replaceWith(p.name));
+      const full = p.url || '';
+      const src = S().moving ? full : still(full);
+      const img = h('img', { class: `emo${p.over ? ' over' : ''}`, alt: p.name, title: p.name, loading: 'lazy', decoding: 'async', src });
+      // Emotes that never move may have no still version.
+      img.addEventListener('error', () => { if (img.src !== full && src !== full) img.src = full; else img.replaceWith(p.name); });
       out.push(img);
       continue;
     }
@@ -267,12 +284,18 @@ function drawIcon({ type, title }) {
 const noBadge = new Set();
 function drawBadge(b) {
   if (!b.url || noBadge.has(b.url)) return drawIcon(b);
-  const img = h('img', { class: 'badge', alt: b.title, title: b.title, src: b.url });
+  const img = h('img', { class: 'badge', alt: b.title, title: b.title, decoding: 'async', src: b.url });
   img.addEventListener('error', () => { noBadge.add(b.url); img.replaceWith(drawIcon(b)); });
   return img;
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+let minute = [0, ''];
+function timeOf(ts) {
+  const n = Math.floor(ts / 60_000);
+  if (minute[0] !== n) minute = [n, clock.format(ts)];
+  return minute[1];
+}
 let odd = false;
 function drawMessage(m) {
   if (m.kind === 'system') return h('div', { class: 'm sys' }, m.text);
@@ -288,7 +311,7 @@ function drawMessage(m) {
   el.msg = m;
   if (m.reply) el.append(h('div', { class: 'reply' }, `Replying to @${m.reply.name}: ${m.reply.text}`));
   el.append(
-    h('span', { class: 'time' }, clock.format(m.ts)),
+    h('span', { class: 'time' }, timeOf(m.ts)),
     platformMark(m),
   );
   if (m.kind === 'event') {
@@ -306,8 +329,10 @@ function drawMessage(m) {
 }
 
 // Scrolling chat log. Follows new messages unless the user has scrolled up.
+// Only the newest messages are drawn; `older` supplies the rest on the way up.
 class Log {
-  constructor(host) {
+  constructor(host, older) {
+    this.older = older;
     this.el = h('div', { class: 'log', tabIndex: -1 });
     this.more = h('button', { class: 'more', hidden: true, onclick: () => this.bottom() });
     host.append(this.el, this.more);
@@ -317,25 +342,50 @@ class Log {
       const at = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 40;
       if (at) this.settle(); else if (this.el.scrollTop < this.lastTop) this.follow = false;
       this.lastTop = this.el.scrollTop;
+      if (!this.follow && this.el.scrollTop < 400) this.showOlder();
     });
     // Late-loading emotes and window resizes must not break following.
-    new ResizeObserver(() => this.follow && this.stick()).observe(this.el);
-    this.el.addEventListener('load', () => this.follow && this.stick(), true);
+    new ResizeObserver(() => this.stickSoon()).observe(this.el);
+    this.el.addEventListener('load', () => this.stickSoon(), true);
+  }
+  // A burst of loading emotes needs one adjustment per frame, not one each.
+  stickSoon() {
+    if (!this.follow || this.soon) return;
+    this.soon = requestAnimationFrame(() => { this.soon = null; if (this.follow) this.stick(); });
+  }
+  showOlder() {
+    const first = [...this.el.children].find((x) => x.msg)?.msg;
+    if (!first || this.el.childElementCount > KEEP * 4) return;
+    const shown = new Set([...this.el.children].map((x) => x.msg));
+    const all = this.older();
+    const add = all.slice(0, Math.max(0, all.indexOf(first))).filter((m) => !shown.has(m)).slice(-100);
+    if (!add.length) return;
+    const { scrollHeight, scrollTop } = this.el;
+    this.el.prepend(...add.map(drawMessage));
+    this.el.scrollTop = this.lastTop = scrollTop + this.el.scrollHeight - scrollHeight;
   }
   settle() { this.follow = true; this.waiting = 0; this.more.hidden = true; }
   stick() { this.el.scrollTop = this.el.scrollHeight; this.lastTop = this.el.scrollTop; }
   bottom() { this.settle(); this.trim(); this.stick(); }
-  trim(limit = KEEP) { while (this.el.childElementCount > limit) this.el.firstElementChild.remove(); }
+  trim(limit = LIVE) {
+    const extra = this.el.childElementCount - limit;
+    if (extra <= 0) return;
+    const cut = document.createRange();
+    cut.setStart(this.el, 0);
+    cut.setEndBefore(this.el.children[extra]);
+    cut.deleteContents();
+  }
   append(list) {
     if (!list.length) return;
-    this.el.append(...list.map(drawMessage));
+    // More than fits would be drawn only to be removed again.
+    this.el.append(...(this.follow ? list.slice(-LIVE) : list).map(drawMessage));
     if (this.follow) { this.trim(); this.stick(); return; }
     this.trim(KEEP * 4);
     this.waiting += list.length;
     this.more.textContent = `${this.waiting} new message${this.waiting === 1 ? '' : 's'}`;
     this.more.hidden = false;
   }
-  reset(list) { this.el.replaceChildren(...list.slice(-KEEP).map(drawMessage)); this.settle(); this.stick(); }
+  reset(list) { this.el.replaceChildren(...list.slice(-LIVE).map(drawMessage)); this.settle(); this.stick(); }
   gone(hit) { for (const el of this.el.children) if (el.msg && hit(el.msg)) el.classList.add('gone'); }
 }
 
@@ -375,7 +425,7 @@ function closeTab(t) {
     if (cfg.active === t.id) cfg.active = cfg.tabs[Math.max(0, i - 1)].id;
     save(); render(); syncSources();
   };
-  has ? confirmBox(`Close "${t.name}"?`, 'Its splits and channels will be removed from Crosschat.', 'Close tab', go) : go();
+  has ? confirmBox(`Close "${t.name}"?`, 'Its splits and channels will be removed from Steezorino.', 'Close tab', go) : go();
 }
 function renameTab(t, el) {
   const input = h('input', { value: t.name, maxLength: 30, onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() });
@@ -410,7 +460,7 @@ function drawMentions(host) {
   host.append(el);
   el.append(h('div', { class: 'head' }, h('span', { class: 'title' }, 'Highlights'), h('span', { class: 'grow' }),
     dock ? null : h('button', { class: 'ghost', onclick: () => openSettings() }, 'Edit highlight words')));
-  const log = new Log(el);
+  const log = new Log(el, () => mentions);
   const start = () => (mentions.length ? log.reset(mentions)
     : log.el.append(h('div', { class: 'm sys' }, 'Messages that contain your highlight words, or come from people you highlight, collect here.')));
   start();
@@ -418,6 +468,7 @@ function drawMentions(host) {
   views = [{
     add: (l) => { const x = l.filter((m) => m.hl); if (!x.length) return; if (empty) { log.el.replaceChildren(); empty = false; } log.append(x); },
     gone: (hit) => log.gone(hit),
+    catchUp: () => { if (mentions.length) { empty = false; log.reset(mentions); } },
   }];
 }
 
@@ -484,7 +535,7 @@ class SplitView {
   }
 
   drawSetup() {
-    if (dock) { this.el.append(h('div', { class: 'setup dim' }, 'Add chats to this tab in the Crosschat window, and they show up here.')); return; }
+    if (dock) { this.el.append(h('div', { class: 'setup dim' }, 'Add chats to this tab in the Steezorino window, and they show up here.')); return; }
     const many = tab().splits.length > 1;
     this.el.append(h('div', { class: 'setup' },
       h('h2', {}, 'Which chats go here?'),
@@ -505,7 +556,7 @@ class SplitView {
     this.finder = h('div', { class: 'find', hidden: true });
     this.pinBox = h('div', { class: 'pins' });
     this.el.append(head, this.notes, this.finder, this.pinBox);
-    this.log = new Log(this.el);
+    this.log = new Log(this.el, () => this.all());
     this.send = h('div', { class: 'send' });
     this.el.append(this.send);
     this.drawStatus();
@@ -588,9 +639,12 @@ class SplitView {
     save(); render(); syncSources();
   }
 
+  all() { return this.s.sources.flatMap((x) => history.get(keyOf(x)) || []).filter((m) => this.visible(m) && !isIgnored(m)).sort((a, b) => a.ts - b.ts); }
+  // Someone reading further up keeps their place.
+  catchUp() { if (!this.log) return; if (this.log.follow) this.refill(); else { const shown = new Set([...this.log.el.children].map((x) => x.msg)); const from = this.all(); const last = [...this.log.el.children].findLast((x) => x.msg)?.msg; this.add(from.slice(from.indexOf(last) + 1).filter((m) => !shown.has(m))); } }
   refill() {
-    const all = this.s.sources.flatMap((x) => history.get(keyOf(x)) || []).filter((m) => this.visible(m) && !isIgnored(m));
-    this.log.reset(all.sort((a, b) => a.ts - b.ts));
+    const all = this.all();
+    this.log.reset(all);
     for (const m of all) this.names.set(m.user.name, m.ts);
   }
 
@@ -639,7 +693,7 @@ class SplitView {
       this.input = h('input', { type: 'text', maxLength: 500, placeholder: 'Send a message', 'aria-label': 'Message', onkeydown: (e) => this.key(e) });
       kids.push(this.input);
     } else if (this.s.sources.some((x) => accounts[x.platform])) {
-      kids.push(dock ? h('span', { class: 'hint' }, 'To send messages, sign in from the Crosschat window.') : h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: openSettings }, 'Sign in to Twitch or Kick'), ' to send messages.'));
+      kids.push(dock ? h('span', { class: 'hint' }, 'To send messages, sign in from the Steezorino window.') : h('span', { class: 'hint' }, 'Read-only. ', h('button', { class: 'link', onclick: openSettings }, 'Sign in to Twitch or Kick'), ' to send messages.'));
     } else kids.push(h('span', { class: 'hint' }, 'Reply on the platform:'));
     for (const src of pages) {
       kids.push(h('button', { class: 'ghost', title: `Opens the ${PLATFORMS[src.platform].name} chat in your browser`, onclick: () => openPage(src) }, `Reply on ${PLATFORMS[src.platform].name}`));
@@ -777,6 +831,7 @@ function channelForm(split, okText, onCancel, cancelText = 'Cancel') {
 /* ---------- dialogs ---------- */
 function openDialog(...kids) {
   const d = $('#dlg');
+  kids = kids.flat().filter(Boolean);
   d.replaceChildren(h('div', { class: 'shut' }, h('button', { type: 'button', class: 'x', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDialog }, '×')), ...kids);
   if (!d.open) d.showModal();
   return d;
@@ -821,6 +876,10 @@ function openSettings() {
     check('timestamps', 'Show the time beside messages'),
     check('alternate', 'Shade every other message'),
     check('events', 'Show subs, gifts, follows and raids', true),
+    check('moving', 'Moving emotes. Turn this off to ease the load on your PC while you play', true),
+    mac ? null : [h('h3', {}, 'When I close the window'),
+      check('tray', 'Keep Steezorino running in the system tray (the small icons by the clock)'),
+      h('p', {}, 'Your chats and the OBS dock keep going. Click the icon to bring the window back, or right-click it to quit.')],
     h('h3', {}, 'Highlights'),
     list('highlights', 'Highlight messages with these words, one per line. Your own name is a good start.'),
     list('highlightUsers', 'Highlighted people, one per line, written as platform:name'),
@@ -829,7 +888,7 @@ function openSettings() {
     list('ignoreWords', 'Hide messages with these words, one per line.'),
     list('ignoreUsers', 'Hidden people, one per line, written as platform:name'),
     h('h3', {}, 'TikTok limit'),
-    h('p', {}, 'TikTok chat uses a free service that limits how often you can connect. If Crosschat says you reached the limit, make a free key at ',
+    h('p', {}, 'TikTok chat uses a free service that limits how often you can connect. If Steezorino says you reached the limit, make a free key at ',
       h('button', { class: 'link', onclick: () => api.open('https://www.eulerstream.com') }, 'eulerstream.com'), ' and paste it here.'),
     h('div', { class: 'line' }, euler, eulerBtn),
     h('div', { class: 'btns' }, h('button', { class: 'main', onclick: done }, 'Done'), h('span', { class: 'dim' }, `Version ${version}`)),
@@ -841,6 +900,8 @@ function openSettings() {
 const LINES = {
   copy: 'M6 6h7.500v7.500H6zM10 6V2.500H2.500V10H6',
   done: 'M3 8.500l3.200 3.200L13 4.800',
+  show: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
+  hide: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM2.5 13.5l11-11',
   reset: 'M13 8a5 5 0 1 1-1.500-3.600M13 2v3h-3',
 };
 function lineIcon(name) {
@@ -849,8 +910,8 @@ function lineIcon(name) {
   return el;
 }
 
-// The address is never put on screen, not even under the blur, because Settings
-// may be open on stream. What is blurred is a stand-in.
+// The address starts hidden each time, because Settings may be open on stream.
+// What is blurred is a stand-in; the real one is only drawn when asked for.
 function obsSteps(info) {
   if (info.error) return [h('div', { class: 'err' }, info.error)];
   let { url } = info;
@@ -862,6 +923,15 @@ function obsSteps(info) {
     note.textContent = 'Copied. Paste it into OBS.';
     setTimeout(() => copy.replaceChildren(lineIcon('copy')), 1500);
   });
+  const secret = h('button', { class: 'secret' });
+  const eye = h('button', { class: 'tool' });
+  const show = (on) => {
+    secret.classList.toggle('shown', on);
+    secret.textContent = on ? url : 'private-address-hidden-here';
+    eye.replaceChildren(lineIcon(on ? 'hide' : 'show'));
+    for (const b of [secret, eye]) { b.title = on ? 'Hide the address' : 'Show the address'; b.setAttribute('aria-label', b.title); b.onclick = () => show(!on); }
+  };
+  show(false);
   const reset = h('button', { class: 'tool', title: 'Reset the address', 'aria-label': 'Reset the address' }, lineIcon('reset'));
   const calm = () => { reset.classList.remove('sure'); reset.replaceChildren(lineIcon('reset')); };
   let timer;
@@ -876,15 +946,16 @@ function obsSteps(info) {
     }
     calm();
     ({ url } = await api.obsReset());
+    show(false);
     note.textContent = 'You have a new address. Copy it, then replace the old one in OBS under Docks > Custom Browser Docks.';
   });
   return [h('ol', { class: 'steps' },
     h('li', {}, 'In OBS, open the Docks menu at the top and choose Custom Browser Docks'),
-    h('li', {}, 'Dock Name: type this', h('div', { class: 'opt' }, h('code', {}, 'Crosschat'), copyButton('Crosschat'))),
+    h('li', {}, 'Dock Name: type this', h('div', { class: 'opt' }, h('code', {}, 'Steezorino'), copyButton('Steezorino'))),
     h('li', {}, 'URL: copy your private address and paste it', h('div', { class: 'opt' },
-      h('span', { class: 'secret', role: 'img', 'aria-label': 'Your private address, hidden' }, 'private-address-hidden-here'), copy, reset), note),
+      secret, eye, copy, reset), note),
     h('li', {}, 'Click Apply, then drag the new window to where you want it in OBS')),
-  h('p', {}, 'Keep Crosschat open while you stream. The dock shows the same tabs as this window. If your address is ever seen by someone else, press the reset button beside it.')];
+  h('p', {}, 'Keep Steezorino open while you stream. The dock shows the same tabs as this window. If your address is ever seen by someone else, press the reset button beside it.')];
 }
 
 const copyButton = (value) => { const b = h('button', { class: 'alt-btn', onclick: async () => { await api.copy(value); b.textContent = 'Copied'; } }, 'Copy'); return b; };
@@ -898,9 +969,9 @@ const signedIn = (p, redraw) => h('div', { class: 'opt' }, h('b', { class: p }, 
 const SETUP = {
   twitch: {
     url: 'https://dev.twitch.tv/console/apps/create',
-    intro: 'Twitch needs Crosschat registered once. It is free and takes about a minute. After that, signing in is one click. If Twitch asks, turn on two-factor sign-in first.',
+    intro: 'Twitch needs Steezorino registered once. It is free and takes about a minute. After that, signing in is one click. If Twitch asks, turn on two-factor sign-in first.',
     steps: () => [
-      ['Name: paste this', `Crosschat-${uid().slice(0, 5)}`],
+      ['Name: paste this', `Steezorino-${uid().slice(0, 5)}`],
       ['OAuth Redirect URLs: paste this', 'http://localhost'],
       ['Category: choose Chat Bot'],
       ['Client Type: choose Public'],
@@ -910,10 +981,10 @@ const SETUP = {
   },
   kick: {
     url: 'https://kick.com/settings/developer',
-    intro: 'Kick needs Crosschat registered once. It is free and takes about two minutes. After that, signing in is one click. If you cannot open the Developer page, turn on two-factor sign-in under Login & security first.',
+    intro: 'Kick needs Steezorino registered once. It is free and takes about two minutes. After that, signing in is one click. If you cannot open the Developer page, turn on two-factor sign-in under Login & security first.',
     steps: () => [
       ['On the Developer page, click the green Create new button'],
-      ['Name: paste this', 'Crosschat'],
+      ['Name: paste this', 'Steezorino'],
       ['Description: paste this', 'My personal chat app'],
       ['Redirect URL: paste this exactly', accounts.kickRedirect],
       ['Enable webhooks: leave it off'],
@@ -945,7 +1016,7 @@ function accountRow(p, redraw) {
   const signIn = async () => {
     drawButton(true);
     msg.className = 'err';
-    msg.replaceChildren(p === 'kick' ? h('p', {}, 'Your browser opened Kick. Approve Crosschat there.') : '');
+    msg.replaceChildren(p === 'kick' ? h('p', {}, 'Your browser opened Kick. Approve Steezorino there.') : '');
     twitchMsg = p === 'twitch' ? msg : twitchMsg;
     const r = await api.login(p);
     if (r.ok) return redraw();
@@ -990,7 +1061,7 @@ function accountRow(p, redraw) {
         ...c.steps().map(([text, value, ticks]) => h('li', {}, text,
           value ? h('div', { class: 'opt' }, h('code', {}, value), copyButton(value)) : '',
           ticks ? h('ul', { class: 'ticks' }, ...ticks.map(([box, why]) => h('li', {}, h('b', {}, box), h('span', { class: 'why' }, why)))) : '')),
-        h('li', {}, 'Copy the codes below from that page. Crosschat notices each one as you copy it, then signs you in.', wait)));
+        h('li', {}, 'Copy the codes below from that page. Steezorino notices each one as you copy it, then signs you in.', wait)));
   }
 
   if (isReady(p)) drawButton(false);
@@ -1132,7 +1203,7 @@ document.addEventListener('keydown', (e) => {
 function showUpdate(v) {
   const b = $('#update');
   b.textContent = mac ? 'Get the update' : 'Restart to update';
-  b.title = mac ? `Version ${v} is out. Opens the download page.` : `Version ${v} is ready. It also installs by itself when you close Crosschat.`;
+  b.title = mac ? `Version ${v} is out. Opens the download page.` : `Version ${v} is ready. It also installs by itself when you close Steezorino.`;
   b.hidden = false;
 }
 $('#update').onclick = () => api.installUpdate();

@@ -84,7 +84,7 @@ export class Accounts {
         if (u.pathname !== '/callback') { res.writeHead(404).end(); return; }
         const good = u.searchParams.get('state') === state && u.searchParams.get('code');
         res.writeHead(good ? 200 : 400, { 'content-type': 'text/html; charset=utf-8', connection: 'close' });
-        res.end(`<title>Crosschat</title><body style="font:18px system-ui;background:#141416;color:#eee;padding:60px">${good ? 'Signed in. You can close this tab and go back to Crosschat.' : 'Kick did not finish the sign-in. Go back to Crosschat and try again.'}`);
+        res.end(`<title>Steezorino</title><body style="font:18px system-ui;background:#141416;color:#eee;padding:60px">${good ? 'Signed in. You can close this tab and go back to Steezorino.' : 'Kick did not finish the sign-in. Go back to Steezorino and try again.'}`);
         if (u.searchParams.get('state') !== state) return; // not our request
         good ? resolve(good) : reject(new Error('Kick did not approve the sign-in.'));
         server.close();

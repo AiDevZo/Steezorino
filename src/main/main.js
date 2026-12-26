@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session, clipboard } from 'electron';
+import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session, clipboard, powerMonitor, Tray } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hub } from './hub.js';
@@ -28,6 +29,8 @@ const endpoints = {
 };
 // Lets the tests swap in stand-in servers. Never active in the installed app.
 const dev = !app.isPackaged && process.env.CROSSCHAT_TEST ? JSON.parse(process.env.CROSSCHAT_TEST) : null;
+// The app was first called Crosschat. Settings and sign-ins stay where they were.
+app.setPath('userData', path.join(app.getPath('appData'), 'Crosschat'));
 if (dev) { Object.assign(endpoints, dev.endpoints); app.setPath('userData', dev.userData); }
 
 let win;
@@ -39,11 +42,29 @@ let accounts;
 let updates;
 let updateReady = null;
 let dock;
+let tray = null;
+let quitting = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
+app.on('second-instance', showWindow);
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => { hub?.stop(); dock?.stop(); for (const s of [config, cache, secrets]) s?.flush(); });
+
+// One bad message or a failed request must not take the app down. Problems are
+// noted in errors.log on this computer and nowhere else.
+function note(what, err) {
+  const line = `${new Date().toISOString()} ${app.getVersion()} ${what}: ${err?.stack || err?.message || err}\n`;
+  console.error(line);
+  try {
+    const file = path.join(app.getPath('userData'), 'errors.log');
+    if (fs.existsSync(file) && fs.statSync(file).size > 200_000) fs.renameSync(file, `${file}.old`);
+    fs.appendFileSync(file, line);
+  } catch {}
+}
+process.on('uncaughtException', (e) => note('error', e));
+process.on('unhandledRejection', (e) => note('rejection', e));
+
+app.on('before-quit', () => {
+  quitting = true; hub?.stop(); dock?.stop(); tray?.destroy(); tray = null; for (const s of [config, cache, secrets]) s?.flush(); });
 
 app.whenReady().then(() => {
   const dir = app.getPath('userData');
@@ -86,7 +107,7 @@ app.whenReady().then(() => {
   const forDock = new Set(['emote-names', 'person', 'send', 'moderate', 'reconnect', 'kick-check', 'open', 'copy']);
   dock = new Dock({
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
-    hello: () => ({ pins: hub.pins() }),
+    replay: () => hub.replay(),
     call: (fn, args) => {
       if (fn === 'init') return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin' };
       if (fn === 'statuses') return hub.statuses();
@@ -96,16 +117,25 @@ app.whenReady().then(() => {
   });
   dock.start();
   createWindow();
-  updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onReady: (v) => { updateReady = v; send('update-ready', v); } });
+  // Connections do not survive sleep, and waiting for each to notice is slow.
+  powerMonitor.on('resume', () => setTimeout(() => hub.reconnectAll(), 2500));
+  updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onReady: (v) => { updateReady = v; send('update-ready', v); drawTray(); } });
 });
 
 function createWindow() {
   const b = config.get('bounds') || { width: 1180, height: 760 };
   win = new BrowserWindow({
-    ...b, minWidth: 320, minHeight: 300, backgroundColor: '#141416', title: 'Crosschat', show: false,
-    webPreferences: { preload: path.join(here, '../preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
+    ...b, minWidth: 320, minHeight: 300, backgroundColor: '#141416', title: 'Steezorino', show: false,
+    webPreferences: { preload: path.join(here, '../preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.once('ready-to-show', () => win.show());
+  win.on('close', (e) => {
+    if (quitting || !tray) return;
+    e.preventDefault();
+    win.hide();
+  });
+  win.on('query-session-end', () => { quitting = true; }); // Windows is shutting down
+  recover();
   const save = () => { if (!win.isMinimized() && !win.isMaximized()) config.set('bounds', win.getBounds()); };
   win.on('resized', save);
   win.on('moved', save);
@@ -113,6 +143,53 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('before-input-event', (_e, i) => { if (dev && i.key === 'F12') win.webContents.toggleDevTools(); });
   win.loadFile(UI);
+}
+
+// Brings the window back by itself if it crashes or freezes. Connections live
+// outside it, so nothing is missed.
+function recover() {
+  let crashes = [];
+  let frozen;
+  win.webContents.on('render-process-gone', (_e, d) => {
+    clearTimeout(frozen);
+    if (quitting || d.reason === 'clean-exit') return;
+    note('window', `${d.reason} (${d.exitCode})`);
+    crashes = [...crashes.filter((t) => Date.now() - t < 60_000), Date.now()];
+    setTimeout(() => { if (!win.isDestroyed()) win.loadFile(UI); }, crashes.length > 3 ? 15_000 : 300);
+  });
+  win.on('unresponsive', () => { clearTimeout(frozen); frozen = setTimeout(() => { note('window', 'stopped responding'); if (!win.isDestroyed()) win.webContents.forcefullyCrashRenderer(); }, 12_000); });
+  win.on('responsive', () => clearTimeout(frozen));
+}
+
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// The icon by the clock. It exists only while the setting is on.
+function setTray(on) {
+  if (!on) { tray?.destroy(); tray = null; return; }
+  if (tray) return;
+  tray = new Tray(path.join(here, '../ui/tray.png'));
+  tray.setToolTip('Steezorino');
+  tray.on('click', showWindow);
+  drawTray();
+}
+const trayMenu = () => [
+  { label: 'Open Steezorino', click: showWindow },
+  updateReady && process.platform !== 'darwin' ? { label: 'Restart to update', click: installUpdate } : null,
+  { type: 'separator' },
+  { label: 'Quit Steezorino', click: () => app.quit() },
+].filter(Boolean);
+function drawTray() { tray?.setContextMenu(Menu.buildFromTemplate(trayMenu())); }
+
+function installUpdate() {
+  if (!updateReady || dev) return;
+  if (process.platform === 'darwin') return openUrl(RELEASES);
+  quitting = true;
+  updates.quitAndInstall(true, true);
 }
 
 function openUrl(url) {
@@ -132,7 +209,7 @@ function registerIpc(emotes, watcher, people, gotCode) {
   const attempt = async (fn) => { try { await fn(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } };
 
   handle('init', () => ({
-    config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin',
+    config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin', recent: hub.replay(),
   }));
   handle('config:save', (ui) => { config.set('ui', ui); dock.push('config', ui); });
   handle('obs', () => dock.info());
@@ -141,9 +218,10 @@ function registerIpc(emotes, watcher, people, gotCode) {
   handle('sources', (list) => { hub.setSources(list); return hub.statuses(); });
   handle('reconnect', (key) => hub.reconnect(key));
   handle('kick-check', (key) => hub.get(key)?.userCheck?.());
-  handle('update-install', () => { if (!updateReady || dev) return;
-    if (process.platform === 'darwin') openUrl(RELEASES); else updates.quitAndInstall(true, true); });
+  handle('update-install', installUpdate);
   handle('open', (url) => openUrl(url));
+  handle('tray', (on) => setTray(Boolean(on) && process.platform !== 'darwin'));
+  handle('wake', () => hub.wake());
   handle('on-top', (v) => win.setAlwaysOnTop(Boolean(v)));
   handle('euler-key', (v) => { secrets.set('euler', String(v || '').trim()); hub.reconnectPlatform('tiktok'); });
   handle('setup-watch', (p) => (p ? watcher.start(p) : watcher.stop()));

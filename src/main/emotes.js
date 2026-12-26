@@ -6,15 +6,29 @@ export class Emotes {
     this.twitchGlobal = new Map(); // BTTV + FFZ, Twitch only
     this.rooms = new Map();
     this.loading = new Map();
+    this.fails = 0;
   }
 
   async json(url) {
-    try { const r = await this.fetch(url); return r.ok ? await r.json() : null; } catch { return null; }
+    // "No such channel" is an answer. Anything else is worth another try.
+    try {
+      const r = await this.fetch(url);
+      if (r.ok) return await r.json();
+      if (r.status !== 404) this.fails++;
+    } catch { this.fails++; }
+    return null;
   }
 
   once(key, fn) {
-    if (!this.loading.has(key)) this.loading.set(key, fn().catch(() => {}));
+    if (!this.loading.has(key)) this.loading.set(key, this.load(fn));
     return this.loading.get(key);
+  }
+
+  // An emote site that is down now may be back in a few minutes.
+  async load(fn, tries = 0) {
+    const before = this.fails;
+    await fn().catch(() => { this.fails++; });
+    if (this.fails > before && tries < 6) setTimeout(() => this.load(fn, tries + 1), 30_000 * 2 ** tries).unref?.();
   }
 
   loadGlobals() {
@@ -33,7 +47,7 @@ export class Emotes {
   loadTwitch(id) {
     this.loadGlobals();
     return this.once(`twitch:${id}`, async () => {
-      const map = new Map();
+      const map = this.rooms.get(`twitch:${id}`) || new Map();
       this.rooms.set(`twitch:${id}`, map);
       const [stv, bttv, ffz] = await Promise.all([
         this.json(`https://7tv.io/v3/users/twitch/${id}`),
@@ -49,7 +63,7 @@ export class Emotes {
   loadKick(id) {
     this.loadGlobals();
     return this.once(`kick:${id}`, async () => {
-      const map = new Map();
+      const map = this.rooms.get(`kick:${id}`) || new Map();
       this.rooms.set(`kick:${id}`, map);
       add7tv(map, (await this.json(`https://7tv.io/v3/users/kick/${id}`))?.emote_set?.emotes);
     });

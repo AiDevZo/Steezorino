@@ -57,11 +57,11 @@ jobs:
       - run: npm run dist -- --publish never
       - run: |
           cd dist
-          printf '%s\n' "**Windows:** Crosschat-Setup-${TAG#v}.exe" "" "**Mac:** Crosschat-Mac-${TAG#v}.dmg (added a few minutes after Windows)" > notes.md
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Crosschat $TAG" --notes-file notes.md
-          gh release upload "$TAG" --clobber "Crosschat-Setup-${TAG#v}.exe" "Crosschat-Setup-${TAG#v}.exe.blockmap"
+          printf '%s\n' "**Windows:** Steezorino-Setup-${TAG#v}.exe" "" "**Mac:** Steezorino-Mac-${TAG#v}.dmg (added after Windows, once GitHub has built it)" "" "Steezorino was called Crosschat until version 1.3." > notes.md
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Steezorino $TAG" --notes-file notes.md
+          gh release upload "$TAG" --clobber "Steezorino-Setup-${TAG#v}.exe" "Steezorino-Setup-${TAG#v}.exe.blockmap"
           gh release upload "$TAG" --clobber latest.yml
-          gh release edit "$TAG" --draft=false --latest --title "Crosschat $TAG" --notes-file notes.md
+          gh release edit "$TAG" --draft=false --latest --title "Steezorino $TAG" --notes-file notes.md
 
   # Runs after Windows is out, so a Mac problem never holds up an update.
   mac:
@@ -77,4 +77,4 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run dist:mac -- --publish never
-      - run: gh release upload "$TAG" --clobber "dist/Crosschat-Mac-${TAG#v}.dmg"
+      - run: gh release upload "$TAG" --clobber "dist/Steezorino-Mac-${TAG#v}.dmg"

@@ -1,6 +1,6 @@
-# Crosschat
+# Steezorino
 
-Twitch, Kick, YouTube and TikTok live chat in one window.
+Twitch, Kick, YouTube and TikTok live chat in one window. Called Crosschat until version 1.3.
 
     npm install
     npm start        # run from source

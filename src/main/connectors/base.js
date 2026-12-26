@@ -26,7 +26,7 @@ export class Connector {
   retry(detail, ms) {
     if (this.stopped || this.retryTimer) return;
     this.cleanup();
-    const wait = ms ?? Math.min(60_000, 1500 * 2 ** this.attempt++) + Math.random() * 500;
+    const wait = ms ?? Math.min(30_000, 1500 * 2 ** this.attempt++) + Math.random() * 500;
     this.status('retrying', `${detail}. Trying again in ${humanWait(wait)}.`);
     this.retryTimer = this.later(() => { this.retryTimer = null; this.run(); }, wait);
   }
@@ -89,7 +89,8 @@ export function openSocket(ctx, url, { onOpen, onText, onClose }) {
   const ws = new ctx.WebSocket(url);
   let live = true;
   ws.addEventListener('open', () => live && onOpen?.());
-  ws.addEventListener('message', (e) => live && onText?.(String(e.data)));
+  // A message in a form nobody has seen before is skipped, not fatal.
+  ws.addEventListener('message', (e) => { if (live) try { onText?.(String(e.data)); } catch (err) { console.error('Skipped a message:', err.message); } });
   const done = () => { if (live) { live = false; onClose?.(); } };
   ws.addEventListener('close', done);
   ws.addEventListener('error', done);

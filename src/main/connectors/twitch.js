@@ -14,15 +14,15 @@ export class TwitchConnector extends Connector {
       },
       onText: (text) => {
         lastSeen = Date.now();
-        for (const line of text.split('\r\n')) if (line) this.handle(parseIrc(line));
+        for (const line of text.split('\r\n')) if (line) try { this.handle(parseIrc(line)); } catch (e) { console.error('Skipped a Twitch message:', e.message); }
       },
       onClose: () => this.retry('Lost the connection to Twitch'),
     });
     // Twitch pings about every 5 minutes. We ping too, to notice dead links.
     this.ping = setInterval(() => {
-      if (Date.now() - lastSeen > 90_000) return this.retry('Twitch stopped responding');
+      if (Date.now() - lastSeen > 45_000) return this.retry('Twitch stopped responding');
       this.sock?.send('PING :crosschat');
-    }, 30_000);
+    }, 15_000);
     this.joinTimer = this.later(() => {
       if (!this.joined) this.status('error', `Twitch has no channel called "${this.channel}", or it is suspended.`);
     }, 10_000);
