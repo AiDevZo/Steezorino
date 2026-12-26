@@ -1,7 +1,7 @@
 :root {
   --bg: #141416; --bar: #1b1b1f; --line: #2b2b31; --hover: #232328; --field: #0e0e10;
   --text: #e9e9ec; --dim: #9a9aa5; --accent: #ffb224; --bad: #ff6b6b; --ok: #46c26a;
-  --twitch: #b48cff; --kick: #53fc18; --youtube: #ff6257;
+  --twitch: #b48cff; --kick: #53fc18; --youtube: #ff6257; --tiktok: #35e4e0;
   --chat: 14px;
   color-scheme: dark;
 }
@@ -51,7 +51,7 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .dot.connected { background: var(--ok); }
 .dot.connecting, .dot.retrying { background: var(--accent); }
 .dot.error { background: var(--bad); }
-.twitch { color: var(--twitch); } .kick { color: var(--kick); } .youtube { color: var(--youtube); }
+.twitch { color: var(--twitch); } .kick { color: var(--kick); } .youtube { color: var(--youtube); } .tiktok { color: var(--tiktok); }
 
 .notes { flex: none; }
 .note { display: flex; gap: 8px; align-items: center; padding: 4px 10px; font-size: 12px; color: var(--dim); border-bottom: 1px solid var(--line); }
@@ -63,6 +63,19 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .log::-webkit-scrollbar { width: 10px; }
 .log::-webkit-scrollbar-thumb { background: #3a3a42; border: 2px solid var(--bg); border-radius: 5px; }
 .more { position: absolute; bottom: 48px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #1a1200; font-weight: 600; padding: 5px 14px; border-radius: 14px; box-shadow: 0 2px 10px #0008; white-space: nowrap; }
+
+/* Pinned messages: the row grows from nothing, so the chat is pushed down gently */
+.pins { flex: none; }
+.pin { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .6s cubic-bezier(.22,.8,.3,1), opacity .45s ease; }
+.pin.open { grid-template-rows: 1fr; opacity: 1; }
+.pin-in { overflow: hidden; min-height: 0; }
+.pin-body { margin: 6px 8px; padding: 7px 6px 9px 12px; background: #25252b; border: 1px solid #3a3a43; border-radius: 6px; }
+.pin-top { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+.pin-top .plat { width: 14px; height: 14px; }
+.pin-top .x { opacity: 1; }
+.pin-text { font-size: var(--chat); line-height: 1.5; overflow-wrap: anywhere; max-height: 7.5em; overflow-y: auto; }
+.pin-text a { color: #7db7ff; }
+@media (prefers-reduced-motion: reduce) { .pin { transition: none; } }
 
 /* One message */
 .m { padding: 2px 10px; overflow-wrap: anywhere; }
@@ -76,8 +89,7 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .no-time .time { display: none; }
 .m .tag { display: inline-block; width: 2.3em; font-size: .78em; font-weight: 700; }
 .m .plat { width: 1.2em; height: 1.2em; object-fit: contain; vertical-align: -.22em; margin-right: 6px; }
-.role { display: inline-block; font-size: .7em; font-weight: 700; line-height: 1.45; padding: 0 4px; border-radius: 3px; margin-right: 4px; vertical-align: .1em; color: #0c0c0e; background: #8c8c98; }
-.role.host { background: #ff6b6b; } .role.mod { background: #46c26a; } .role.vip { background: #f08bd4; } .role.sub { background: #a9a9ff; } .role.verified { background: #6cc4ff; }
+.badge { width: 1.25em; height: 1.25em; vertical-align: -.24em; margin-right: 4px; border-radius: 3px; object-fit: contain; }
 .name { font-weight: 700; padding: 0; border-radius: 2px; text-align: left; }
 .name:hover { text-decoration: underline; }
 .m a { color: #7db7ff; }
@@ -131,9 +143,29 @@ dialog textarea { width: 100%; min-height: 60px; resize: vertical; }
 .steps { margin: 6px 0; padding-left: 20px; color: var(--dim); }
 .steps code, .code { color: var(--text); user-select: all; font-family: Consolas, monospace; }
 .code { font-size: 22px; letter-spacing: 2px; }
-#card { position: fixed; z-index: 10; width: 340px; background: var(--bar); border: 1px solid #44444d; border-radius: 8px; box-shadow: 0 8px 30px #000a; padding: 12px; }
-#card .who { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
-#card .past { max-height: 200px; overflow-y: auto; margin: 8px -12px; font-size: 13px; border-block: 1px solid var(--line); }
-#card .mods { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
-#card .sure { background: #b3323c; }
-#card .btns { margin-top: 8px; flex-wrap: wrap; }
+code { font-family: Consolas, monospace; user-select: all; }
+.account { padding: 4px 0; }
+.wait { padding: 2px 0; color: var(--dim); }
+.wait.got { color: var(--ok); }
+.menu { position: fixed; z-index: 20; min-width: 190px; padding: 4px; background: var(--bar); border: 1px solid #44444d; border-radius: 6px; box-shadow: 0 8px 30px #000a; display: flex; flex-direction: column; }
+.menu button { text-align: left; padding: 6px 10px; }
+.menu button:hover, .menu button:focus { background: var(--line); outline: none; }
+.card { position: fixed; z-index: 10; width: min(430px, calc(100vw - 8px)); max-height: calc(100vh - 8px); display: flex; flex-direction: column; background: var(--bar); border: 1px solid #55555f; border-radius: 6px; box-shadow: 0 8px 30px #000a; padding: 12px; }
+.card .top { display: flex; gap: 14px; cursor: move; touch-action: none; }
+.card .face { flex: none; width: 96px; height: 96px; display: grid; place-items: center; background: var(--line); font-size: 40px; font-weight: 700; color: var(--dim); border-radius: 4px; overflow: hidden; }
+.card .face img { width: 100%; height: 100%; object-fit: cover; }
+.card .info { flex: 1; min-width: 0; }
+.card .l { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.card .who { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.card .mini { font-size: 11px; padding: 1px 6px; color: var(--dim); background: var(--line); }
+.card .mini:hover, .card .mini[aria-pressed=true] { color: var(--accent); }
+.card .x { opacity: 1; }
+.card .facts { margin-top: 4px; }
+.card .acts { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 0; margin-top: 10px; border-block: 1px solid var(--line); }
+.card .acts label { display: flex; align-items: center; gap: 5px; }
+.card .acts input { accent-color: var(--accent); margin: 0; }
+.card textarea { margin-top: 8px; min-height: 48px; resize: vertical; flex: none; }
+.card .past { flex: 1; min-height: 80px; max-height: 240px; overflow-y: auto; margin: 10px -12px -12px; font-size: 13px; background: var(--bg); border-radius: 0 0 6px 6px; padding: 4px 0; }
+.card .mods { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.card .sure { background: #b3323c; }
+.card .btns { margin-top: 8px; flex-wrap: wrap; }

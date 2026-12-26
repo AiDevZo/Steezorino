@@ -45,3 +45,28 @@ test('kick connection key', () => {
   assert.equal(readKey(body('34bf7a0ff419a2a775b9', 'evil.com/')), null);
   assert.equal(readKey({}), null);
 });
+
+test('tiktok names and stickers', async () => {
+  const { tiktokParts } = await import('../src/main/connectors/tiktok.js');
+  assert.equal(n('tiktok', 'https://www.tiktok.com/@some.one/live'), 'some.one');
+  assert.deepEqual(tiktokParts('hey you', [{ placeInComment: 4, emote: { image: { imageUrl: 'u' } } }]).map((p) => p.v ?? p.name), ['hey ', 'sticker', 'you']);
+});
+
+test('setup only picks up exact codes', async () => {
+  const { clipboardCode } = await import('../src/main/setup.js');
+  assert.equal(clipboardCode('twitch', ' abcdefghij1234567890abcdefghij\n').kind, 'id');
+  assert.equal(clipboardCode('twitch', 'my password is hunter2'), null);
+  assert.equal(clipboardCode('kick', '0144Y845NBDSST5H2G1DVY2T25').kind, 'id');
+  assert.equal(clipboardCode('kick', 'a'.repeat(64)).kind, 'secret');
+  assert.equal(clipboardCode('youtube', 'a'.repeat(64)), null);
+});
+
+test('kick badges and versions', async () => {
+  const { kickBadges } = await import('../src/main/badges.js');
+  const { isNewer } = await import('../src/main/updates.js');
+  const out = kickBadges({ badges: [{ type: 'og' }, { type: 'subscriber', count: 4 }], badges_v2: [{ name: 'level', image_url: 'https://k/l.png', metadata: { level: 9 } }, { name: 'x', image_url: 'https://k/x.png', selected: false }] },
+    [{ months: 1, url: 'https://k/1.png' }, { months: 3, url: 'https://k/3.png' }, { months: 6, url: 'https://k/6.png' }]);
+  assert.deepEqual(out.map((b) => [b.type, b.title, b.url]), [['og', 'OG', undefined], ['sub', 'Subscriber, 4 months', 'https://k/3.png'], ['other', 'Level 9', 'https://k/l.png']]);
+  assert.equal(isNewer('1.10.0', '1.9.9'), true);
+  assert.equal(isNewer('1.2.0', '1.2.0'), false);
+});

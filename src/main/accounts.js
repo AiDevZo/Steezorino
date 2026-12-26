@@ -25,6 +25,8 @@ export class Accounts {
 
   save(p, patch) { this.secrets.set(p, { ...this.secrets.get(p), ...patch }); this.onChange(); }
 
+  saveApp(p, patch) { this.save(p, patch); }
+
   logout(p) {
     this.cancel(p);
     this.save(p, { token: null, refresh: null, name: null, userId: null });
@@ -43,9 +45,9 @@ export class Accounts {
   }
 
   // Twitch: shows a short code, the user approves it on twitch.tv.
-  async loginTwitch(clientId, onCode) {
-    clientId = clientId.trim();
-    if (!/^\w{20,40}$/.test(clientId)) throw new Error('That does not look like a Twitch Client ID. It is about 30 letters and numbers.');
+  async loginTwitch(onCode) {
+    const clientId = this.secrets.get('twitch')?.clientId;
+    if (!clientId) throw new Error('Finish the one-time setup first.');
     const me = (this.device = {});
     const start = await this.form(`${this.ep.twitchId}/oauth2/device`, { client_id: clientId, scopes: TWITCH_SCOPES });
     if (!start.ok) throw new Error(`Twitch refused the sign-in: ${start.body.message || start.status}`);
@@ -70,10 +72,9 @@ export class Accounts {
   }
 
   // Kick: opens kick.com and waits for it to hand the answer back locally.
-  async loginKick(clientId, clientSecret) {
-    clientId = clientId.trim();
-    clientSecret = clientSecret.trim() || this.secrets.get('kick')?.clientSecret || '';
-    if (!clientId || !clientSecret) throw new Error('Enter both the Client ID and the Client Secret from Kick.');
+  async loginKick() {
+    const { clientId, clientSecret } = this.secrets.get('kick') || {};
+    if (!clientId || !clientSecret) throw new Error('Finish the one-time setup first.');
     this.cancel('kick');
     const verifier = crypto.randomBytes(48).toString('base64url');
     const state = crypto.randomBytes(16).toString('hex');
@@ -141,6 +142,16 @@ export class Accounts {
     let res = await go();
     if (res.status === 401) { await this.refresh(p); res = await go(); }
     return { ok: res.ok, status: res.status, body: await res.json().catch(() => ({})) };
+  }
+
+  // The channel's pinned message, if this account may see it.
+  async twitchPin(roomId) {
+    const a = this.secrets.get('twitch');
+    if (!a?.token) return { ok: false };
+    try {
+      const r = await this.authed('twitch', `${this.ep.twitchApi}/helix/chat/pins?broadcaster_id=${roomId}&moderator_id=${a.userId}`, null, 'GET');
+      return { ok: r.ok, status: r.status, pin: r.body.data?.[0] || null };
+    } catch { return { ok: false }; }
   }
 
   // action: 'delete' (needs messageId), 'timeout' (needs minutes), 'ban', 'unban'

@@ -1,4 +1,5 @@
 import { Connector, openSocket } from './base.js';
+import { kickBadges } from '../badges.js';
 
 // Used only when Kick cannot be asked for its current key.
 const FALLBACK = { key: '34bf7a0ff419a2a775b9', cluster: 'us2' };
@@ -26,6 +27,7 @@ export class KickConnector extends Connector {
 
   cleanup() {
     clearInterval(this.ping);
+    clearInterval(this.pins);
     this.sock?.close();
     this.sock = null;
   }
@@ -47,15 +49,14 @@ export class KickConnector extends Connector {
     return this.ctx.endpoints.kickSocket.replace('{cluster}', cluster).replace('{key}', key);
   }
 
-  // Kick needs a room number. It never changes, so it is remembered.
+  // Kick needs a room number. It is remembered in case a later lookup fails.
   async lookup() {
     const saved = this.ctx.cache.get(`kick:${this.channel}`);
-    if (saved) return saved;
     const url = `${this.ctx.endpoints.kickSite}/api/v2/channels/${encodeURIComponent(this.channel)}`;
-    let data = null;
-    const res = await this.ctx.fetch(url, { headers: { accept: 'application/json' } });
-    if (res.status === 404) { this.status('error', `Kick has no channel called "${this.channel}".`); return null; }
-    if (res.ok) data = await res.json().catch(() => null);
+    const res = await this.ctx.fetch(url, { headers: { accept: 'application/json' } }).catch((e) => { if (saved) return null; throw e; });
+    if (res?.status === 404) { this.status('error', `Kick has no channel called "${this.channel}".`); return null; }
+    let data = res?.ok ? await res.json().catch(() => null) : null;
+    if (!data?.chatroom?.id && saved) return saved;
     if (!data?.chatroom?.id) data = await this.ctx.browserJson(url, false);
     if (!data?.chatroom?.id) {
       this.status('error', 'Kick wants to check that you are a person before it shares this channel.', { action: 'kick-check' });
@@ -65,9 +66,28 @@ export class KickConnector extends Connector {
   }
 
   remember(data) {
-    const info = { chatroomId: data.chatroom.id, channelId: data.id, userId: data.user_id };
+    const subBadges = (data.subscriber_badges || []).map((b) => ({ months: b.months, url: b.badge_image?.src })).filter((b) => /^https:/.test(b.url || ''));
+    const info = { chatroomId: data.chatroom.id, channelId: data.id, userId: data.user_id, subBadges };
     this.ctx.cache.set(`kick:${this.channel}`, info);
     return info;
+  }
+
+  // Pins arrive live. This also catches the one set before we joined, and any
+  // that were missed.
+  async lookForPin() {
+    try {
+      const res = await this.ctx.fetch(`${this.ctx.endpoints.kickSite}/api/v2/channels/${this.meta.channelId}/messages`, { headers: { accept: 'application/json' } });
+      if (!res.ok) return;
+      const body = await res.json();
+      if (body?.data && 'pinned_message' in body.data) this.showPin(body.data.pinned_message);
+    } catch {}
+  }
+
+  showPin(p) {
+    if (!p?.message?.id) return this.setPin(null);
+    const m = this.toMessage(p.message);
+    const seconds = Number(p.duration) || 0;
+    this.setPin({ id: m.id, by: (p.pinned_by || p.pinnedBy)?.username, until: seconds ? Date.now() + seconds * 1000 : null, user: m.user, parts: m.parts });
   }
 
   // Opens the page in a visible window so the user can pass Kick's check.
@@ -88,15 +108,23 @@ export class KickConnector extends Connector {
       }
       return;
     }
-    if (name === 'pusher_internal:subscription_succeeded') { if (/^chatrooms\./.test(m.channel)) this.connected(); return; }
+    if (name === 'pusher_internal:subscription_succeeded') {
+      if (!/^chatrooms\./.test(m.channel)) return;
+      this.connected();
+      clearInterval(this.pins);
+      this.pins = setInterval(() => this.lookForPin(), 60_000);
+      return this.lookForPin();
+    }
     if (name === 'pusher:ping') return this.sock.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
     if (name === 'pusher:error') { if (!d?.code || d.code >= 4000) this.retry(d?.message || 'Kick refused the connection'); return; }
-    if (!d) return;
+    if (!d && !/PinnedMessageDeleted/.test(name)) return;
 
     switch (name.split('\\').pop()) {
       case 'ChatMessageEvent': return this.message(this.toMessage(d));
       case 'MessageDeletedEvent': return this.remove({ id: `ki-${d.message?.id}` });
       case 'UserBannedEvent': return this.remove({ userId: String(d.user?.id) });
+      case 'PinnedMessageCreatedEvent': return this.showPin(d);
+      case 'PinnedMessageDeletedEvent': return this.setPin(null);
       case 'ChatroomClearEvent': return this.remove({});
       case 'SubscriptionEvent':
         return this.event('sub', d.username, `${d.username} subscribed${d.months > 1 ? ` for ${d.months} months` : ''}`);
@@ -131,7 +159,8 @@ export class KickConnector extends Connector {
     return {
       id: `ki-${d.id}`,
       ts: Date.parse(d.created_at) || Date.now(),
-      user: { id: String(s.id), name: s.username, login: s.slug || s.username, color: s.identity?.color || null, roles },
+      user: { id: String(s.id), name: s.username, login: s.slug || s.username, color: s.identity?.color || null, roles, badges: kickBadges(s.identity, this.meta.subBadges),
+        months: s.identity?.badges?.find((b) => b.type === 'subscriber')?.count || null },
       reply: d.type === 'reply' && d.metadata?.original_sender
         ? { name: d.metadata.original_sender.username, text: kickPlain(d.metadata.original_message?.content || '') } : null,
       parts: this.ctx.emotes.apply('kick', this.meta.userId, kickParts(d.content || '')),

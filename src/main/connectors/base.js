@@ -58,6 +58,13 @@ export class Connector {
     this.emit('message', { key: this.key, platform: this.platform, channel: this.channel, kind: 'chat', ts: Date.now(), ...m });
   }
 
+  // The pinned message, or null. Only real changes are passed on.
+  setPin(pin) {
+    if (this.stopped || (this.pin?.id || null) === (pin?.id || null)) return;
+    this.pin = pin;
+    this.emit('pin', { key: this.key, platform: this.platform, channel: this.channel, pin });
+  }
+
   // Removes one message ({id}), everything by a user ({userId}), or all ({}).
   remove(what) { if (!this.stopped) this.emit('remove', { key: this.key, ...what }); }
 

@@ -3,8 +3,8 @@ const PLATFORMS = {
   twitch: { name: 'Twitch', tag: 'TW', icon: 'https://www.twitch.tv/favicon.ico', hint: 'channel name or link', max: 500 },
   kick: { name: 'Kick', tag: 'KI', icon: 'https://kick.com/favicon.ico', hint: 'channel name or link', max: 500 },
   youtube: { name: 'YouTube', tag: 'YT', icon: 'https://www.youtube.com/favicon.ico', hint: '@handle, channel or stream link' },
+  tiktok: { name: 'TikTok', tag: 'TT', icon: 'https://www.tiktok.com/favicon.ico', hint: '@username or link' },
 };
-const ROLE = { host: 'HOST', mod: 'MOD', vip: 'VIP', sub: 'SUB', verified: 'VER' };
 const KEEP = 600; // messages kept per channel and shown per split
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -27,14 +27,18 @@ const keyOf = (s) => `${s.platform}:${s.channel}`;
 /* ---------- state ---------- */
 const defaults = {
   fontSize: 14, timestamps: true, alternate: true, events: true, sound: false, onTop: false,
-  highlights: [], highlightUsers: [], ignoreWords: [], ignoreUsers: [],
+  highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 let cfg;
 let accounts;
 let version = '';
+let mac = false;
+let hasEulerKey = false;
 const history = new Map();  // source key -> messages
 const status = new Map();   // source key -> last status
 const unread = new Map();   // tab id -> 'unread' | 'alert'
+const pins = new Map();     // source key -> pinned message
+const closedPins = new Set(); // pins the user dismissed
 let mentions = [];
 let views = [];             // split views on screen
 
@@ -50,9 +54,11 @@ async function init() {
   cfg.settings = { ...defaults, ...cfg.settings };
   if (cfg.active !== 'mentions' && !tab()) cfg.active = cfg.tabs[0].id;
   api.onChat(onBatch);
+  mac = got.mac;
   api.onUpdateReady(showUpdate);
   if (got.updateReady) showUpdate(got.updateReady);
   version = got.version;
+  hasEulerKey = got.hasEulerKey;
   api.onAccounts((a) => { accounts = a; views.forEach((v) => v.drawSend?.()); });
   applySettings();
   render();
@@ -71,6 +77,7 @@ function applySettings() {
 async function syncSources() {
   const all = new Map(cfg.tabs.flatMap((t) => t.splits.flatMap((s) => s.sources)).map((s) => [keyOf(s), s]));
   for (const k of [...history.keys(), ...status.keys()]) if (!all.has(k)) { history.delete(k); status.delete(k); }
+  for (const k of [...pins.keys()]) if (!all.has(k)) pins.delete(k);
   for (const st of await api.setSources([...all.values()])) status.set(st.key, st);
   views.forEach((v) => v.drawStatus?.());
 }
@@ -87,7 +94,7 @@ function compileRules() {
 const userKey = (m) => `${m.platform}:${(m.user?.login || m.user?.name || '').toLowerCase()}`;
 const plain = (m) => m.parts.map((p) => (p.t === 'text' ? p.v : p.name)).join('');
 const isIgnored = (m) => S().ignoreUsers.includes(userKey(m)) || (ignoreRule && ignoreRule.test(plain(m)));
-const isHighlight = (m) => m.kind === 'chat' && (S().highlightUsers.includes(userKey(m)) || Boolean(hlRule?.test(plain(m))));
+const isHighlight = (m) => m.kind === 'chat' && !S().noHighlightUsers.includes(userKey(m)) && (S().highlightUsers.includes(userKey(m)) || Boolean(hlRule?.test(plain(m))));
 
 let audio;
 let lastPing = 0;
@@ -122,10 +129,14 @@ function onBatch(batch) {
       if (data.hl) { mentions.push(data); mentions = mentions.slice(-KEEP); }
       if (data.hl && !data.history) ping();
       fresh.push(data);
+    } else if (type === 'pin') {
+      if (data.pin) pins.set(data.key, data); else pins.delete(data.key);
+      views.forEach((v) => v.has?.(data.key) && v.drawPins());
     } else if (type === 'remove') remove(data, fresh);
   }
   if (!fresh.length) return;
   for (const v of views) v.add(fresh);
+  for (const c of cards) { const mine = fresh.filter(c.matches_); if (mine.length) c.add(mine); }
   markTabs(fresh);
 }
 
@@ -133,6 +144,7 @@ function remove({ key, id, userId }, fresh) {
   const hit = (m) => m.key === key && m.kind === 'chat' && (id ? m.id === id : userId ? m.user?.id === userId : true);
   for (const m of [...(history.get(key) || []), ...mentions, ...fresh]) if (hit(m)) m.gone = true;
   for (const v of views) v.gone(hit);
+  for (const c of cards) c.gone(hit);
 }
 
 function markTabs(list) {
@@ -208,6 +220,40 @@ function platformMark(m) {
   return img;
 }
 
+// Icons for badges that come without a picture. Drawn on a 16 by 16 grid.
+const ICONS = {
+  host: ['#e5383b', 'M3 5h7v6H3zM11 7l3-2v6l-3-2z'],
+  mod: ['#1f9d3a', 'M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z'],
+  vip: ['#d6249f', 'M5 4h6l2 3-5 6-5-6z'],
+  sub: ['#7b3ff2', 'M8 2.5l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.2 4.600 13l.7-3.800L2.500 6.500l3.800-.5z'],
+  verified: ['#2f80ed', 'M4 8.200l1.500-1.500L7 8.200l3.700-3.700L12.200 6 7 11.200z'],
+  founder: ['#e0a100', 'M3 12V5l3 3 2-4 2 4 3-3v7z'],
+  gifter: ['#12a5a5', 'M3 7h4.500v6H3zM8.500 7H13v6H8.500zM2.500 4.500h11V6h-11zM5 2l3 2 3-2v2H5z'],
+  staff: ['#555be0', 'M10.500 2.500a3 3 0 0 0-3 4L3 11l2 2 4.500-4.500a3 3 0 0 0 4-3.800L11.500 6.500 9.700 4.700l1.900-1.900z'],
+  bot: ['#5f6b7a', 'M7.300 2h1.400v2H12v8H4V4h3.300zM6 7v2h1.500V7zM8.500 7v2H10V7z'],
+  og: ['#0fb39a', null],
+};
+const NS = 'http://www.w3.org/2000/svg';
+function svg(tag, props) { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); return e; }
+function drawIcon({ type, title }) {
+  const icon = ICONS[type];
+  if (!icon) return document.createTextNode('');
+  const el = svg('svg', { viewBox: '0 0 16 16', class: 'badge', role: 'img', 'aria-label': title });
+  const t = svg('title', {});
+  t.textContent = title;
+  el.append(t, svg('rect', { width: 16, height: 16, rx: 3, fill: icon[0] }));
+  if (icon[1]) el.append(svg('path', { d: icon[1], fill: '#fff', 'fill-rule': 'evenodd' }));
+  else { const o = svg('text', { x: 8, y: 11.4, 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 800, fill: '#fff' }); o.textContent = title; el.append(o); }
+  return el;
+}
+const noBadge = new Set();
+function drawBadge(b) {
+  if (!b.url || noBadge.has(b.url)) return drawIcon(b);
+  const img = h('img', { class: 'badge', alt: b.title, title: b.title, src: b.url });
+  img.addEventListener('error', () => { noBadge.add(b.url); img.replaceWith(drawIcon(b)); });
+  return img;
+}
+
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 let odd = false;
 function drawMessage(m) {
@@ -233,7 +279,7 @@ function drawMessage(m) {
     if (!m.parts.length) return el;
     el.append(h('br'));
   } else if (m.first) el.append(h('span', { class: 'tiny' }, 'First message'));
-  for (const r of m.user.roles || []) el.append(h('span', { class: `role ${r}` }, ROLE[r]));
+  el.append(...(m.user.badges || []).map(drawBadge));
   const body = h('span', { class: `body${m.action ? ' act' : ''}` }, drawParts(m.parts));
   if (m.action) body.style.color = color;
   el.append(name(), m.action ? ' ' : ': ', body);
@@ -300,7 +346,7 @@ function reorder(list, id, before) {
   if (from < 0 || to < 0) return;
   list.splice(to, 0, ...list.splice(from, 1));
 }
-function selectTab(id) { if (id === cfg.active) return; cfg.active = id; unread.delete(id); save(); render(); }
+function selectTab(id) { if (id === cfg.active) return; hideCard(); cfg.active = id; unread.delete(id); save(); render(); }
 function addTab() { const t = blankTab(`Tab ${cfg.tabs.length + 1}`); cfg.tabs.push(t); cfg.active = t.id; save(); render(); }
 function closeTab(t) {
   const has = t.splits.some((s) => s.sources.length);
@@ -326,7 +372,6 @@ function renameTab(t, el) {
 
 /* ---------- splits ---------- */
 function render() {
-  hideCard();
   drawTabs();
   views = [];
   const host = $('#splits');
@@ -439,12 +484,14 @@ class SplitView {
     h('button', { class: 'x', title: 'Close split', 'aria-label': 'Close split', onclick: () => confirmBox('Close this split?', 'Its channels will be removed from this tab.', 'Close split', () => this.close()) }, '×'));
     this.notes = h('div', { class: 'notes' });
     this.finder = h('div', { class: 'find', hidden: true });
-    this.el.append(head, this.notes, this.finder);
+    this.pinBox = h('div', { class: 'pins' });
+    this.el.append(head, this.notes, this.finder, this.pinBox);
     this.log = new Log(this.el);
     this.send = h('div', { class: 'send' });
     this.el.append(this.send);
     this.drawStatus();
     this.drawSend();
+    this.drawPins();
   }
 
   drawStatus() {
@@ -456,8 +503,9 @@ class SplitView {
       const off = this.s.hidden.includes(key);
       return h('button', {
         class: `chip ${src.platform}${off ? ' off' : ''}`, 'aria-pressed': !off,
-        title: `${PLATFORMS[src.platform].name}: ${label(src)}\n${words[st.state]}\nClick to ${off ? 'show' : 'hide'} it in this split`,
-        onclick: () => { this.s.hidden = off ? this.s.hidden.filter((k) => k !== key) : [...this.s.hidden, key]; save(); this.drawStatus(); this.refill(); },
+        title: `${PLATFORMS[src.platform].name}: ${label(src)}\n${words[st.state]}\nClick to ${off ? 'show' : 'hide'} it. Right-click for more.`,
+        oncontextmenu: (e) => this.chipMenu(e, src),
+        onclick: () => { this.s.hidden = off ? this.s.hidden.filter((k) => k !== key) : [...this.s.hidden, key]; save(); this.drawStatus(); this.drawPins(); this.refill(); },
       }, h('span', { class: `dot ${st.state}` }), PLATFORMS[src.platform].name);
     }));
     this.notes.replaceChildren(...this.s.sources.flatMap((src) => {
@@ -468,6 +516,57 @@ class SplitView {
         : h('button', { onclick: () => api.reconnect(st.key) }, 'Try now');
       return [h('div', { class: 'note' }, h('b', { class: src.platform }, PLATFORMS[src.platform].name), h('span', {}, st.detail), btn)];
     }));
+  }
+
+  // Pinned messages slide down when they appear and back up when they end.
+  drawPins() {
+    if (!this.pinBox) return;
+    const want = new Map(this.s.sources.map(keyOf).filter((k) => !this.s.hidden.includes(k)).map((k) => pins.get(k))
+      .filter((p) => p && !closedPins.has(`${p.key}:${p.pin.id}`) && (!p.pin.until || p.pin.until > Date.now())).map((p) => [`${p.key}:${p.pin.id}`, p]));
+    for (const el of [...this.pinBox.children]) if (!want.has(el.pinId)) this.dropPin(el); else want.delete(el.pinId);
+    for (const [id, p] of want) {
+      const { pin } = p;
+      const m = { ...p, user: pin.user, parts: pin.parts, kind: 'chat', ts: Date.now() };
+      const name = h('button', { class: 'name', onclick: (e) => showCard(m, e) }, pin.user.name);
+      name.style.color = nameColor(pin.user);
+      const el = h('div', { class: 'pin', role: 'note' }, h('div', { class: 'pin-in' }, h('div', { class: 'pin-body' },
+        h('div', { class: 'pin-top' }, platformMark(m), h('span', {}, pin.by ? `Pinned by ${pin.by}` : 'Pinned message'), h('span', { class: 'grow' }),
+          h('button', { class: 'x', title: 'Hide this pin', 'aria-label': 'Hide this pin', onclick: () => { closedPins.add(id); this.drawPins(); } }, '×')),
+        h('div', { class: 'pin-text' }, (pin.user.badges || []).map(drawBadge), name, ': ', drawParts(pin.parts)))));
+      el.pinId = id;
+      this.pinBox.append(el);
+      el.getBoundingClientRect(); // lets the closed state paint first, so it slides
+      el.classList.add('open');
+      if (pin.until) setTimeout(() => el.isConnected && this.drawPins(), Math.min(pin.until - Date.now() + 50, 2 ** 31 - 1));
+    }
+  }
+  dropPin(el) {
+    if (el.leaving) return;
+    el.leaving = true;
+    el.classList.remove('open');
+    setTimeout(() => el.remove(), 650);
+  }
+
+  chipMenu(e, src) {
+    e.preventDefault();
+    e.stopPropagation();
+    const key = keyOf(src);
+    const p = PLATFORMS[src.platform].name;
+    const off = this.s.hidden.includes(key);
+    showMenu(e, [
+      [`Close ${p} chat (${label(src)})`, () => this.removeSource(src)],
+      [off ? 'Show in this feed' : 'Hide from this feed', () => { this.s.hidden = off ? this.s.hidden.filter((k) => k !== key) : [...this.s.hidden, key]; save(); this.drawStatus(); this.drawPins(); this.refill(); }],
+      ['Reconnect', () => api.reconnect(key)],
+      [`Open on ${p}`, () => openChannel(src)],
+    ]);
+  }
+
+  removeSource(src) {
+    const key = keyOf(src);
+    this.s.sources = this.s.sources.filter((x) => keyOf(x) !== key);
+    this.s.hidden = this.s.hidden.filter((k) => k !== key);
+    this.s.noSend = (this.s.noSend || []).filter((k) => k !== key);
+    save(); render(); syncSources();
   }
 
   refill() {
@@ -504,7 +603,7 @@ class SplitView {
   drawSend() {
     if (!this.send) return;
     const can = this.s.sources.filter((x) => accounts[x.platform]?.name);
-    const pages = this.s.sources.filter((x) => x.platform === 'youtube');
+    const pages = this.s.sources.filter((x) => x.platform === 'youtube' || x.platform === 'tiktok');
     const kids = [];
     if (can.length) {
       this.s.noSend ??= [];
@@ -583,7 +682,35 @@ class SplitView {
   }
 }
 
+function openChannel(src) {
+  if (src.platform === 'twitch') return api.open(`https://www.twitch.tv/${src.channel}`);
+  if (src.platform === 'kick') return api.open(`https://kick.com/${src.channel}`);
+  openPage(src);
+}
+
+// Small menu at the pointer. Closes on any click, Escape or loss of focus.
+function showMenu(e, items) {
+  hideMenu();
+  const el = h('div', { class: 'menu', role: 'menu', id: 'menu' }, items.map(([text, fn]) => h('button', { role: 'menuitem', onclick: () => { hideMenu(); fn(); } }, text)));
+  document.body.append(el);
+  const box = e.currentTarget?.getBoundingClientRect?.();
+  const x = e.clientX || box?.left || 0;
+  const y = e.clientY || box?.bottom || 0;
+  el.style.left = `${Math.max(4, Math.min(x, innerWidth - el.offsetWidth - 4))}px`;
+  el.style.top = `${Math.max(4, Math.min(y, innerHeight - el.offsetHeight - 4))}px`;
+  el.firstElementChild.focus();
+  el.addEventListener('keydown', (k) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[k.key];
+    if (!step) return;
+    k.preventDefault();
+    const all = [...el.children];
+    all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+  });
+}
+function hideMenu() { $('#menu')?.remove(); }
+
 function openPage(src) {
+  if (src.platform === 'tiktok') return api.open(`https://www.tiktok.com/@${src.channel}/live`);
   const id = status.get(keyOf(src))?.meta?.videoId;
   api.open(id ? `https://www.youtube.com/live_chat?is_popout=1&v=${id}`
     : src.channel.startsWith('UC') ? `https://www.youtube.com/channel/${src.channel}/live` : `https://www.youtube.com/@${encodeURIComponent(src.channel)}/live`);
@@ -649,13 +776,17 @@ function openSettings() {
   }));
   const size = h('span', {}, `${s.fontSize}px`);
   const accountBox = h('div');
-  const drawAccounts = () => accountBox.replaceChildren(twitchBox(drawAccounts), kickBox(drawAccounts));
+  const drawAccounts = () => accountBox.replaceChildren(accountRow('twitch', drawAccounts), accountRow('kick', drawAccounts),
+    h('div', { class: 'opt' }, h('b', { class: 'youtube' }, 'YouTube'), h('span', { class: 'dim' }, 'No sign-in needed. Replies open in your browser.')),
+    h('div', { class: 'opt' }, h('b', { class: 'tiktok' }, 'TikTok'), h('span', { class: 'dim' }, 'No sign-in needed. Replies open in your browser.')));
   drawAccounts();
+  const euler = h('input', { type: 'password', placeholder: hasEulerKey ? 'Saved. Paste a new key to replace it.' : 'Euler Stream API key', 'aria-label': 'Euler Stream API key' });
+  const eulerBtn = h('button', { class: 'alt-btn', onclick: async () => { await api.eulerKey(euler.value); hasEulerKey = Boolean(euler.value.trim()); eulerBtn.textContent = hasEulerKey ? 'Saved' : 'Removed'; euler.value = ''; } }, 'Save');
 
   openDialog(
     h('h2', {}, 'Settings'),
     h('h3', {}, 'Accounts for sending and mod tools'),
-    h('p', {}, 'Reading chat needs no account. To send messages or use mod tools, Twitch and Kick each ask you to register a free app once.'),
+    h('p', {}, 'Reading chat needs no account. Sign in to send messages and use mod tools.'),
     accountBox,
     h('h3', {}, 'Appearance'),
     h('label', { class: 'opt' }, 'Text size', h('input', { type: 'range', min: 11, max: 26, value: s.fontSize, oninput: (e) => { s.fontSize = Number(e.target.value); size.textContent = `${s.fontSize}px`; changed(); } }), size),
@@ -669,6 +800,10 @@ function openSettings() {
     h('h3', {}, 'Hide'),
     list('ignoreWords', 'Hide messages with these words, one per line.'),
     list('ignoreUsers', 'Hidden people, one per line, written as platform:name'),
+    h('h3', {}, 'TikTok limit'),
+    h('p', {}, 'TikTok chat uses a free service that limits how often you can connect. If Crosschat says you reached the limit, make a free key at ',
+      h('button', { class: 'link', onclick: () => api.open('https://www.eulerstream.com') }, 'eulerstream.com'), ' and paste it here.'),
+    h('div', { class: 'line' }, euler, eulerBtn),
     h('div', { class: 'btns' }, h('button', { class: 'main', onclick: () => { document.activeElement?.blur(); closeDialog(); render(); } }, 'Done'), h('span', { class: 'dim' }, `Version ${version}`)),
   );
 }
@@ -676,43 +811,82 @@ function openSettings() {
 const signedIn = (p, redraw) => h('div', { class: 'opt' }, h('b', { class: p }, PLATFORMS[p].name), `Signed in as ${accounts[p].name}`,
   h('button', { class: 'alt-btn', onclick: async () => { await api.logout(p); accounts[p].name = null; redraw(); } }, 'Sign out'));
 
-function loginBox(p, redraw, steps, fields, start) {
-  if (accounts[p].name) return signedIn(p, redraw);
-  const msg = h('div', { class: 'err' });
-  const btn = h('button', { class: 'main' }, `Sign in to ${PLATFORMS[p].name}`);
-  const cancel = h('button', { class: 'alt-btn', hidden: true, onclick: () => api.loginCancel(p) }, 'Cancel');
-  btn.addEventListener('click', async () => {
-    btn.disabled = true; cancel.hidden = false; msg.textContent = '';
-    const r = await start(msg);
-    btn.disabled = false; cancel.hidden = true;
-    if (r.ok) redraw(); else msg.replaceChildren(r.error);
-  });
-  return h('details', {}, h('summary', { class: 'opt' }, h('b', { class: p }, PLATFORMS[p].name), 'Not signed in. Set up'),
-    steps, ...fields.map((f) => h('div', { class: 'line' }, f)), h('div', { class: 'btns' }, btn, cancel), msg);
-}
+// One-time setup per platform: what to type on their site, and what to copy back.
+const SETUP = {
+  twitch: {
+    url: 'https://dev.twitch.tv/console/apps/create',
+    intro: 'Twitch needs Crosschat registered once. It is free and takes about a minute. After that, signing in is one click.',
+    fields: () => [['Name', `Crosschat-${uid().slice(0, 5)}`], ['OAuth Redirect URL', 'http://localhost']],
+    choices: ['Category: Chat Bot', 'Client Type: Public'],
+    codes: { id: 'On the page Twitch shows next, open the app and copy its Client ID' },
+  },
+  kick: {
+    url: 'https://kick.com/settings/developer',
+    intro: 'Kick needs Crosschat registered once. It is free. Kick asks you to turn on two-factor sign-in first. After that, signing in is one click.',
+    fields: () => [['Name', 'Crosschat'], ['Redirect URL', accounts.kickRedirect]],
+    choices: ['Permissions: user information, sending chat, banning users, moderating chat messages'],
+    codes: { id: 'Copy the Client ID', secret: 'Copy the Client Secret' },
+  },
+};
+const hasCode = (p, kind) => Boolean(kind === 'id' ? accounts[p].clientId : accounts[p].hasSecret);
+const isReady = (p) => Object.keys(SETUP[p].codes).every((k) => hasCode(p, k));
 
+let onSetup = null;
+api.onSetupCode((c) => onSetup?.(c));
 let twitchMsg;
 api.onTwitchCode(({ code }) => twitchMsg?.replaceChildren(
-  h('p', {}, 'Your browser opened Twitch. Check that it shows this code, then approve it:'), h('span', { class: 'code' }, code)));
-function twitchBox(redraw) {
-  const id = h('input', { type: 'text', placeholder: 'Twitch Client ID', value: accounts.twitch.clientId, spellcheck: false });
-  return loginBox('twitch', redraw, h('ol', { class: 'steps' },
-    h('li', {}, 'Open ', h('button', { class: 'link', onclick: () => api.open('https://dev.twitch.tv/console/apps/create') }, 'dev.twitch.tv'), ' and register an app with any name.'),
-    h('li', {}, 'OAuth Redirect URL: ', h('code', {}, 'http://localhost'), '. Category: Chat Bot. Client Type: Public.'),
-    h('li', {}, 'Copy its Client ID here.')), [id], (msg) => {
-    twitchMsg = msg;
-    return api.login('twitch', id.value);
-  });
-}
+  h('p', {}, 'Your browser opened Twitch. Check that it shows this code, then click Activate and Authorize:'), h('span', { class: 'code' }, code)));
 
-function kickBox(redraw) {
-  const id = h('input', { type: 'text', placeholder: 'Kick Client ID', value: accounts.kick.clientId, spellcheck: false });
-  const secret = h('input', { type: 'password', placeholder: accounts.kick.hasSecret ? 'Client Secret (saved)' : 'Kick Client Secret' });
-  return loginBox('kick', redraw, h('ol', { class: 'steps' },
-    h('li', {}, 'Open ', h('button', { class: 'link', onclick: () => api.open('https://kick.com/settings/developer') }, 'Kick developer settings'), ' and create an app. Kick requires two-factor sign-in for this.'),
-    h('li', {}, 'Redirect URL: ', h('code', {}, accounts.kickRedirect)),
-    h('li', {}, 'Turn on the permissions for user information, sending chat, banning users and moderating chat messages.'),
-    h('li', {}, 'Copy its Client ID and Client Secret here.')), [id, secret], () => api.login('kick', id.value, secret.value));
+function accountRow(p, redraw) {
+  if (accounts[p].name) return signedIn(p, redraw);
+  const box = h('div');
+  const msg = h('div', { class: 'err', role: 'status' });
+  const name = PLATFORMS[p].name;
+
+  const signIn = async () => {
+    drawButton(true);
+    msg.className = 'err';
+    msg.replaceChildren(p === 'kick' ? h('p', {}, 'Your browser opened Kick. Approve Crosschat there.') : '');
+    twitchMsg = p === 'twitch' ? msg : twitchMsg;
+    const r = await api.login(p);
+    if (r.ok) return redraw();
+    drawButton(false);
+    msg.replaceChildren(r.error);
+  };
+
+  function drawButton(busy) {
+    box.replaceChildren(h('div', { class: 'opt' }, h('b', { class: p }, name),
+      h('button', { class: 'main', disabled: busy, onclick: signIn }, busy ? 'Waiting for your browser' : `Sign in to ${name}`),
+      busy ? h('button', { class: 'alt-btn', onclick: () => api.loginCancel(p) }, 'Cancel')
+        : h('button', { class: 'link', onclick: async () => { await api.setupReset(p); accounts[p].clientId = ''; accounts[p].hasSecret = false; drawSetup(); } }, 'Set up again')));
+  }
+
+  function drawSetup() {
+    const c = SETUP[p];
+    const copy = (value) => { const b = h('button', { class: 'alt-btn', onclick: async () => { await api.copy(value); b.textContent = 'Copied'; } }, 'Copy'); return b; };
+    const wait = h('div');
+    const drawWait = () => wait.replaceChildren(...Object.entries(c.codes).map(([k, text]) => h('div', { class: `wait${hasCode(p, k) ? ' got' : ''}` }, `${hasCode(p, k) ? '✓' : '•'} ${text}`)));
+    onSetup = (hit) => {
+      if (hit.platform !== p) return;
+      if (hit.kind === 'secret') accounts[p].hasSecret = true; else accounts[p].clientId = 'set';
+      drawWait();
+      if (isReady(p)) { api.setupWatch(null); onSetup = null; signIn(); }
+    };
+    drawWait();
+    api.setupWatch(p);
+    box.replaceChildren(h('div', { class: 'opt' }, h('b', { class: p }, name), 'One-time setup'),
+      h('p', {}, c.intro),
+      h('div', { class: 'btns' }, h('button', { class: 'main', onclick: () => api.open(c.url) }, `1. Open ${name}`)),
+      h('p', {}, '2. Fill in the form with these:'),
+      ...c.fields().map(([k, v]) => h('div', { class: 'opt' }, h('span', {}, `${k}: `, h('code', {}, v)), copy(v))),
+      ...c.choices.map((t) => h('div', { class: 'opt' }, t)),
+      h('p', {}, '3. Copy these from the page. Crosschat picks them up by itself, so there is nothing to paste:'),
+      wait);
+  }
+
+  if (isReady(p)) drawButton(false);
+  else box.replaceChildren(h('div', { class: 'opt' }, h('b', { class: p }, name), h('button', { class: 'main', onclick: drawSetup }, `Set up ${name}`)));
+  return h('div', { class: 'account' }, box, msg);
 }
 
 /* ---------- user card ---------- */
@@ -743,35 +917,101 @@ function modTools(m) {
     h('div', { class: 'btns' }, ban, h('button', { class: 'alt-btn', onclick: () => run('unban', `${m.user.name} can chat again.`) }, 'Undo ban or timeout')), note);
 }
 
+const day = (v) => { const d = new Date(v || NaN); return Number.isNaN(+d) ? null : d.toLocaleDateString('en-CA'); };
+const cards = new Set(); // every open card, pinned ones included
+
 function showCard(m, e) {
   e.stopPropagation();
-  const c = $('#card');
+  hideCard();
   const key = userKey(m);
-  const toggle = (k) => { const l = S()[k]; S()[k] = l.includes(key) ? l.filter((x) => x !== key) : [...l, key]; save(); hideCard(); render(); };
-  const past = (history.get(m.key) || []).filter((x) => userKey(x) === key).slice(-50).map((x) => drawMessage(x));
-  const login = m.user.login;
-  const page = { twitch: `https://www.twitch.tv/${login}`, kick: `https://kick.com/${login}`, youtube: `https://www.youtube.com/channel/${m.user.id}` }[m.platform];
-  const who = h('div', { class: 'who' }, m.user.name);
-  who.style.color = nameColor(m.user);
-  c.replaceChildren(who, h('div', { class: 'dim' }, `${PLATFORMS[m.platform].name}${login ? ` · @${login}` : ''} · ${past.length} recent message${past.length === 1 ? '' : 's'}`),
-    h('div', { class: 'past' }, past),
-    modTools(m) || '',
-    h('div', { class: 'btns' },
-      h('button', { class: 'alt-btn', onclick: () => api.open(page) }, 'Open profile'),
-      h('button', { class: 'alt-btn', onclick: () => toggle('highlightUsers') }, S().highlightUsers.includes(key) ? 'Stop highlighting' : 'Highlight'),
-      h('button', { class: 'alt-btn', onclick: () => toggle('ignoreUsers') }, 'Hide')));
-  c.hidden = false;
-  c.style.left = `${Math.max(6, Math.min(e.clientX, innerWidth - 350))}px`;
-  c.style.top = `${Math.max(6, Math.min(e.clientY + 12, innerHeight - c.offsetHeight - 8))}px`;
-  $('.past', c).scrollTop = 1e6;
+  const u = m.user;
+  const c = h('section', { class: 'card', id: 'card', role: 'dialog', 'aria-label': `About ${u.name}` });
+  c.matches_ = (x) => x.key === m.key && userKey(x) === key;
+  const set = (k, on) => { const l = S()[k].filter((x) => x !== key); S()[k] = on ? [...l, key] : l; save(); render(); };
+  const tick = (k, text) => h('label', {}, h('input', { type: 'checkbox', checked: S()[k].includes(key), onchange: (ev) => set(k, ev.target.checked) }), text);
+  const copy = (text, what) => { const b = h('button', { class: 'mini', title: `Copy ${what}`, onclick: async () => { await api.copy(text); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1200); } }, 'Copy'); return b; };
+  const page = { twitch: `https://www.twitch.tv/${u.login}`, kick: `https://kick.com/${u.login}`, youtube: `https://www.youtube.com/channel/${u.id}`, tiktok: `https://www.tiktok.com/@${u.login}` }[m.platform];
+
+  const face = h('div', { class: 'face' }, (u.name[0] || '?').toUpperCase());
+  const showFace = (url) => { if (!/^https:/.test(url || '')) return; const img = h('img', { alt: '', src: url }); img.addEventListener('load', () => face.replaceChildren(img)); };
+  showFace(u.avatar);
+  const who = h('span', { class: 'who' }, u.name);
+  who.style.color = nameColor(u);
+
+  const facts = h('div', { class: 'facts' });
+  const drawFacts = (i = {}) => {
+    const months = i.months || u.months;
+    const rows = [
+      i.loading && 'Loading details...',
+      i.followers != null && !Number.isNaN(i.followers) && `Followers: ${Number(i.followers).toLocaleString()}`,
+      day(i.created) && `Created: ${day(i.created)}`,
+      day(i.followingSince) && `Following since: ${day(i.followingSince)}`,
+      months ? `★ ${m.platform === 'twitch' ? `Tier ${u.tier || 1} - ` : ''}Subscribed for ${months} month${months === 1 ? '' : 's'}` : null,
+      i.failed && 'Details are not available right now.',
+    ];
+    facts.replaceChildren(...rows.filter(Boolean).map((t) => h('div', {}, t)));
+    if (i.needSignIn) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { hideCard(); openSettings(); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
+  };
+
+  const notes = h('textarea', { placeholder: 'Only you can see this', 'aria-label': `Notes about ${u.name}`, value: cfg.notes?.[key] || '', maxLength: 1000,
+    oninput: () => { cfg.notes ??= {}; if (notes.value.trim()) cfg.notes[key] = notes.value; else delete cfg.notes[key]; save(); } });
+  notes.hidden = !notes.value;
+  const past = h('div', { class: 'past' }, (history.get(m.key) || []).filter(c.matches_).slice(-100).map(drawMessage));
+  c.add = (list) => {
+    const at = past.scrollHeight - past.scrollTop - past.clientHeight < 30;
+    past.append(...list.map(drawMessage));
+    while (past.childElementCount > 200) past.firstElementChild.remove();
+    if (at) past.scrollTop = 1e6;
+  };
+  c.gone = (hit) => { for (const el of past.children) if (el.msg && hit(el.msg)) el.classList.add('gone'); };
+
+  const pin = h('button', { class: 'mini', 'aria-pressed': false, title: 'Keep this card open', onclick: () => {
+    const on = c.id === 'card';
+    c.id = on ? '' : 'card';
+    pin.setAttribute('aria-pressed', on);
+    pin.textContent = on ? 'Pinned' : 'Pin';
+    if (!on) for (const o of [...cards]) if (o !== c && o.id === 'card') closeCard(o);
+  } }, 'Pin');
+  const head = h('div', { class: 'top' }, face, h('div', { class: 'info' },
+    h('div', { class: 'l' }, who, copy(u.login || u.name, 'name'), h('span', { class: 'grow' }), pin, h('button', { class: 'x', 'aria-label': 'Close card', onclick: () => closeCard(c) }, '×')),
+    h('div', { class: 'l dim' }, PLATFORMS[m.platform].name, u.id && m.platform !== 'youtube' ? [` · ID: ${u.id}`, copy(u.id, 'ID')] : ''),
+    facts));
+  head.addEventListener('pointerdown', (d) => {
+    if (d.target.closest('button')) return;
+    const [x, y, l, t] = [d.clientX, d.clientY, c.offsetLeft, c.offsetTop];
+    head.setPointerCapture(d.pointerId);
+    const move = (v) => place(c, l + v.clientX - x, t + v.clientY - y);
+    head.addEventListener('pointermove', move);
+    head.addEventListener('pointerup', () => head.removeEventListener('pointermove', move), { once: true });
+  });
+
+  c.append(head,
+    h('div', { class: 'acts' }, tick('ignoreUsers', 'Hide messages'), tick('noHighlightUsers', 'Ignore highlights'), tick('highlightUsers', 'Always highlight'),
+      h('button', { class: 'link', onclick: () => { notes.hidden = false; notes.focus(); } }, notes.value ? 'Notes' : 'Add notes'),
+      h('button', { class: 'link', onclick: () => api.open(page) }, 'Open profile')),
+    notes, modTools(m) || '', past);
+  document.body.append(c);
+  cards.add(c);
+  const lookup = m.platform === 'twitch' || m.platform === 'kick';
+  drawFacts({ loading: lookup });
+  place(c, e.clientX, e.clientY + 12);
+  past.scrollTop = 1e6;
+  if (lookup) api.person(m.key, { id: u.id, name: u.name, login: u.login }).then((i) => { if (c.isConnected) { drawFacts(i); showFace(i.avatar); place(c, c.offsetLeft, c.offsetTop); } });
 }
-function hideCard() { $('#card').hidden = true; }
+function place(c, x, y) {
+  c.style.left = `${Math.max(4, Math.min(x, innerWidth - c.offsetWidth - 4))}px`;
+  c.style.top = `${Math.max(4, Math.min(y, innerHeight - c.offsetHeight - 4))}px`;
+}
+function closeCard(c) { cards.delete(c); c.remove(); }
+function hideCard() { const c = $('#card'); if (c) closeCard(c); }
 
 /* ---------- shortcuts ---------- */
-document.addEventListener('click', (e) => { if (!$('#card').contains(e.target)) hideCard(); });
+window.addEventListener('blur', hideMenu);
+$('#dlg').addEventListener('close', () => api.setupWatch(null));
+document.addEventListener('click', (e) => { if (!$('#menu')?.contains(e.target)) hideMenu(); if (!$('#card')?.contains(e.target)) hideCard(); });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') hideCard();
-  if (!e.ctrlKey || $('#dlg').open) return;
+  if (e.key === 'Escape') { hideCard(); hideMenu(); }
+  if (!(e.ctrlKey || (mac && e.metaKey)) || $('#dlg').open) return;
   const all = [...cfg.tabs.map((t) => t.id), 'mentions'];
   if (e.key === 't') { e.preventDefault(); addTab(); }
   else if (e.key === 'f') { e.preventDefault(); const v = views.find((x) => x.el?.contains(document.activeElement)) || views[0]; v?.find?.(); }
@@ -781,8 +1021,8 @@ document.addEventListener('keydown', (e) => {
 }, true);
 function showUpdate(v) {
   const b = $('#update');
-  b.textContent = 'Restart to update';
-  b.title = `Version ${v} is ready. It also installs by itself when you close Crosschat.`;
+  b.textContent = mac ? 'Get the update' : 'Restart to update';
+  b.title = mac ? `Version ${v} is out. Opens the download page.` : `Version ${v} is ready. It also installs by itself when you close Crosschat.`;
   b.hidden = false;
 }
 $('#update').onclick = () => api.installUpdate();

@@ -1,8 +1,8 @@
 {
   "name": "crosschat",
   "productName": "Crosschat",
-  "version": "1.1.0",
-  "description": "Twitch, Kick and YouTube live chat in one window",
+  "version": "1.2.0",
+  "description": "Twitch, Kick, YouTube and TikTok live chat in one window",
   "author": "AiDevZo",
   "private": true,
   "type": "module",
@@ -10,7 +10,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win nsis --x64"
+    "dist": "electron-builder --win nsis --x64",
+    "dist:mac": "electron-builder --mac --universal"
   },
   "devDependencies": {
     "electron": "45.8.2",
@@ -40,10 +41,26 @@
     "publish": {
       "provider": "github",
       "releaseType": "release"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.social-networking",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "artifactName": "Crosschat-Mac-${version}.${ext}"
     }
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "tiktok-live-connector": "^2.6.0"
   },
   "repository": "github:AiDevZo/crosschat"
 }

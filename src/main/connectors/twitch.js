@@ -30,9 +30,31 @@ export class TwitchConnector extends Connector {
 
   cleanup() {
     clearInterval(this.ping);
+    clearInterval(this.pins);
     clearTimeout(this.joinTimer);
     this.sock?.close();
     this.sock = null;
+  }
+
+  // Twitch only shares pins with the streamer and mods, and only on request.
+  watchPin() {
+    let pause = 0;
+    const look = async () => {
+      if (Date.now() < pause) return;
+      const r = await this.ctx.twitchPin(this.meta.roomId);
+      if (r.status === 403) pause = Date.now() + 5 * 60_000;
+      if (!r.ok) return;
+      const p = r.pin;
+      this.setPin(p && p.message ? {
+        id: p.message_id, by: p.pinned_by_user_name, until: Date.parse(p.ends_at) || null,
+        user: { id: p.sender_user_id, name: p.sender_user_name, login: p.sender_user_login, color: null, roles: [], badges: [] },
+        parts: this.ctx.emotes.apply('twitch', this.meta.roomId, p.message.fragments.map((f) => (f.emote
+          ? { t: 'emote', name: f.text, url: `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(f.emote.id)}/default/dark/2.0` } : { t: 'text', v: f.text }))),
+      } : null);
+    };
+    clearInterval(this.pins);
+    this.pins = setInterval(look, this.ctx.pinEvery || 10_000);
+    look();
   }
 
   handle(m) {
@@ -46,6 +68,8 @@ export class TwitchConnector extends Connector {
         this.meta = { roomId: t['room-id'] };
         this.connected();
         this.ctx.emotes.loadTwitch(t['room-id']);
+        this.ctx.badges.loadTwitch(t['room-id']);
+        this.watchPin();
         break;
       case 'NOTICE':
         if (/suspended|banned|unavailable/.test(t['msg-id'] || '')) { this.joined = true; this.status('error', m.text); }
@@ -88,6 +112,10 @@ export class TwitchConnector extends Connector {
         login: t.login || m.nick,
         color: t.color || null,
         roles,
+        badges: this.ctx.badges.twitch(t.badges, this.meta.roomId),
+        // Months come from Twitch's own count; the badge number carries the tier.
+        months: Number(/(?:subscriber|founder)\/(\d+)/.exec(t['badge-info'] || '')?.[1]) || null,
+        tier: Math.max(1, Math.floor((Number(/subscriber\/(\d+)/.exec(t.badges || '')?.[1]) || 0) / 1000)),
       },
       action,
       first: t['first-msg'] === '1',

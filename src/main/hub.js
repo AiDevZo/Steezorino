@@ -1,8 +1,9 @@
 import { TwitchConnector } from './connectors/twitch.js';
 import { KickConnector } from './connectors/kick.js';
 import { YouTubeConnector } from './connectors/youtube.js';
+import { TikTokConnector } from './connectors/tiktok.js';
 
-const TYPES = { twitch: TwitchConnector, kick: KickConnector, youtube: YouTubeConnector };
+const TYPES = { twitch: TwitchConnector, kick: KickConnector, youtube: YouTubeConnector, tiktok: TikTokConnector };
 
 // Keeps exactly one connection per channel, however many splits show it.
 export class Hub {
@@ -34,5 +35,8 @@ export class Hub {
   statuses() { return [...this.live.values()].map((c) => c.last).filter(Boolean); }
   get(key) { return this.live.get(key); }
   reconnect(key) { this.live.get(key)?.reconnectNow(); }
+  refreshBadges() { for (const c of this.live.values()) if (c.platform === 'twitch') this.ctx.badges.loadTwitch(c.meta.roomId); }
+  pins() { return [...this.live.values()].filter((c) => c.pin).map((c) => ({ key: c.key, platform: c.platform, channel: c.channel, pin: c.pin })); }
+  reconnectPlatform(p) { for (const c of this.live.values()) if (c.platform === p) c.reconnectNow(); }
   stop() { for (const c of this.live.values()) c.stop(); this.live.clear(); clearTimeout(this.timer); }
 }

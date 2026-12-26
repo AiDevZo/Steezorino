@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the Windows installer and publishes it whenever the version in
-# package.json goes up on the main branch. Installed copies then update.
+# Builds the Windows and Mac apps and publishes them whenever the version in
+# package.json goes up on the main branch. Installed Windows copies then update.
 on:
   push:
     branches: [main]
@@ -12,22 +12,26 @@ permissions:
 
 concurrency: release
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  release:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    env:
-      GH_TOKEN: ${{ github.token }}
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.version.outputs.v }}
+      new: ${{ steps.version.outputs.new }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm test
       - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           v="$(node -p "require('./package.json').version")"
           echo "v=$v" >> "$GITHUB_OUTPUT"
@@ -37,14 +41,51 @@ jobs:
           else
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.version.outputs.new == 'true'
-        run: npm run dist -- --publish never
-      - if: steps.version.outputs.new == 'true'
-        env:
-          TAG: v${{ steps.version.outputs.v }}
-        run: |
-          cd dist
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Crosschat $TAG" --notes "Windows installer: Crosschat-Setup-${TAG#v}.exe"
-          gh release upload "$TAG" --clobber "Crosschat-Setup-${TAG#v}.exe" "Crosschat-Setup-${TAG#v}.exe.blockmap"
+
+  build:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist
+          - os: macos-latest
+            script: dist:mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run ${{ matrix.script }} -- --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.exe.blockmap
+            dist/*.dmg
+            dist/latest.yml
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.check.outputs.v }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - run: |
+          cd files && ls -la
+          printf '%s\n' "**Windows:** Crosschat-Setup-${TAG#v}.exe" "" "**Mac:** Crosschat-Mac-${TAG#v}.dmg" > ../notes.md
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Crosschat $TAG" --notes-file ../notes.md
+          gh release upload "$TAG" --clobber *.exe *.exe.blockmap *.dmg
           gh release upload "$TAG" --clobber latest.yml
-          gh release edit "$TAG" --draft=false --latest --title "Crosschat $TAG" --notes "Windows installer: Crosschat-Setup-${TAG#v}.exe"
+          gh release edit "$TAG" --draft=false --latest --title "Crosschat $TAG" --notes-file ../notes.md

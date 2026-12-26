@@ -1,6 +1,6 @@
 # Crosschat
 
-Twitch, Kick and YouTube live chat in one window.
+Twitch, Kick, YouTube and TikTok live chat in one window.
 
     npm install
     npm start        # run from source

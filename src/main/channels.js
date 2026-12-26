@@ -3,7 +3,7 @@ export function normalizeChannel(platform, input) {
   let s = String(input || '').trim();
   if (!s) return null;
   let url = null;
-  if (/^(https?:\/\/|(www\.|m\.|studio\.)?(twitch\.tv|kick\.com|youtube\.com|youtu\.be)\/)/i.test(s)) {
+  if (/^(https?:\/\/|(www\.|m\.|studio\.)?(twitch\.tv|kick\.com|youtube\.com|youtu\.be|tiktok\.com)\/)/i.test(s)) {
     try { url = new URL(/^https?:/i.test(s) ? s : `https://${s}`); } catch { return null; }
   }
   const seg = url ? url.pathname.split('/').filter(Boolean) : [];
@@ -11,6 +11,7 @@ export function normalizeChannel(platform, input) {
 
   if (platform === 'twitch') return clean(url ? (seg[0] === 'popout' ? seg[1] : seg[0]) : s, /^\w{2,25}$/);
   if (platform === 'kick') return clean(url ? (seg[0] === 'popout' ? seg[1] : seg[0]) : s, /^[\w-]{2,40}$/)?.replace(/_/g, '-') ?? null;
+  if (platform === 'tiktok') return clean(url ? seg[0] : s, /^[\w.]{2,24}$/);
   if (platform === 'youtube') {
     if (url) {
       const v = url.searchParams.get('v') || (url.hostname.endsWith('youtu.be') ? seg[0] : null)

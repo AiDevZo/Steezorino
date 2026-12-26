@@ -115,16 +115,22 @@ function nextOf(chat) {
 
 function ytUser(r) {
   const roles = [];
+  const badges = [];
   for (const b of r.authorBadges || []) {
     const x = b.liveChatAuthorBadgeRenderer || {};
     const kind = x.icon?.iconType;
+    const title = x.tooltip;
+    if (kind === 'OWNER') badges.push({ type: 'host', title: title || 'Streamer' });
+    else if (kind === 'MODERATOR') badges.push({ type: 'mod', title: title || 'Moderator' });
+    else if (kind === 'VERIFIED') badges.push({ type: 'verified', title: title || 'Verified' });
+    else if (x.customThumbnail) badges.push({ type: 'sub', title: title || 'Member', url: x.customThumbnail.thumbnails?.at(-1)?.url });
     if (kind === 'OWNER') roles.push('host');
     else if (kind === 'MODERATOR') roles.push('mod');
     else if (kind === 'VERIFIED') roles.push('verified');
     else if (x.customThumbnail) roles.push('sub');
   }
   const name = (ytText(r.authorName) || 'YouTube viewer').replace(/^@/, '');
-  return { id: r.authorExternalChannelId, name, login: name, color: null, roles };
+  return { id: r.authorExternalChannelId, name, login: name, color: null, roles, badges, avatar: r.authorPhoto?.thumbnails?.at(-1)?.url };
 }
 
 const ytText = (o) => o?.simpleText ?? (o?.runs || []).map((x) => x.text ?? '').join('');

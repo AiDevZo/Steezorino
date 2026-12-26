@@ -1,12 +1,15 @@
-import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session } from 'electron';
+import { app, BrowserWindow, ipcMain, net, safeStorage, shell, Menu, session, clipboard } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hub } from './hub.js';
 import { Emotes } from './emotes.js';
 import { Accounts } from './accounts.js';
+import { People } from './people.js';
+import { Badges } from './badges.js';
 import { Store } from './store.js';
 import { normalizeChannel } from './channels.js';
-import { startUpdates } from './updates.js';
+import { SetupWatcher } from './setup.js';
+import { startUpdates, RELEASES } from './updates.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UI = path.join(here, '../ui/index.html');
@@ -54,17 +57,28 @@ app.whenReady().then(() => {
   const fetch = (url, opts) => net.fetch(url, { signal: AbortSignal.timeout(20_000), ...opts });
   const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
   const emotes = new Emotes(fetch);
-  accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => send('accounts', accounts.summary()) });
+  accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); } });
+  const badges = new Badges({ accounts, endpoints });
+  const people = new People({ fetch, endpoints, accounts });
   hub = new Hub({
-    fetch, emotes, endpoints, cache, browserJson,
+    fetch, emotes, badges, endpoints, cache, browserJson, pinEvery: dev?.pinEvery, twitchPin: (id) => accounts.twitchPin(id),
     WebSocket: globalThis.WebSocket,
+    eulerKey: () => secrets.get('euler') || '',
+    tiktok: () => import(dev?.tiktok || 'tiktok-live-connector'),
   }, (batch) => send('chat', batch));
 
-  Menu.setApplicationMenu(null);
+  // A Mac needs its menu bar for copy, paste and quit to work.
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
-  registerIpc(emotes);
+  // A copied secret stays in this process; the window only learns it arrived.
+  const watcher = new SetupWatcher(() => clipboard.readText(), (p, { kind, value }) => {
+    accounts.saveApp(p, kind === 'secret' ? { clientSecret: value } : { clientId: value });
+    if (kind === 'secret') clipboard.clear();
+    send('setup-code', { platform: p, kind });
+  });
+  registerIpc(emotes, watcher, people);
   createWindow();
-  updates = startUpdates({ feed: dev?.updates, onReady: (v) => { updateReady = v; send('update-ready', v); } });
+  updates = startUpdates({ feed: dev?.updates, fetch, version: app.getVersion(), onReady: (v) => { updateReady = v; send('update-ready', v); } });
 });
 
 function createWindow() {
@@ -87,7 +101,7 @@ function openUrl(url) {
   try { if (['https:', 'http:'].includes(new URL(url).protocol)) shell.openExternal(url); } catch {}
 }
 
-function registerIpc(emotes) {
+function registerIpc(emotes, watcher, people) {
   const handle = (name, fn) => ipcMain.handle(name, (e, ...args) => {
     if (e.senderFrame !== win?.webContents.mainFrame) throw new Error('blocked');
     return fn(...args);
@@ -96,23 +110,29 @@ function registerIpc(emotes) {
   const attempt = async (fn) => { try { await fn(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } };
 
   handle('init', () => ({
-    config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), updateReady,
+    config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin',
   }));
   handle('config:save', (ui) => config.set('ui', ui));
   handle('normalize', (p, v) => normalizeChannel(p, v));
   handle('sources', (list) => { hub.setSources(list); return hub.statuses(); });
   handle('reconnect', (key) => hub.reconnect(key));
   handle('kick-check', (key) => hub.get(key)?.userCheck?.());
-  handle('update-install', () => { if (updateReady && !dev) updates.quitAndInstall(true, true); });
+  handle('update-install', () => { if (!updateReady || dev) return;
+    if (process.platform === 'darwin') openUrl(RELEASES); else updates.quitAndInstall(true, true); });
   handle('open', (url) => openUrl(url));
   handle('on-top', (v) => win.setAlwaysOnTop(Boolean(v)));
+  handle('euler-key', (v) => { secrets.set('euler', String(v || '').trim()); hub.reconnectPlatform('tiktok'); });
+  handle('setup-watch', (p) => (p ? watcher.start(p) : watcher.stop()));
+  handle('setup-reset', (p) => accounts.saveApp(p, { clientId: '', clientSecret: '' }));
+  handle('person', (key, who) => { const c = hub.get(key); return c ? people.get(c.platform, c.channel, who || {}) : {}; });
+  handle('copy', (v) => clipboard.writeText(String(v).slice(0, 300)));
   handle('emote-names', (key) => {
     const c = hub.get(key);
     return c ? emotes.names(c.platform, c.platform === 'twitch' ? c.meta.roomId : c.meta.userId) : [];
   });
-  handle('login', (p, id, secret) => attempt(() => (p === 'twitch'
-    ? accounts.loginTwitch(id, (code) => win.webContents.send('twitch-code', code))
-    : accounts.loginKick(id, secret || ''))));
+  handle('login', (p) => attempt(() => (p === 'twitch'
+    ? accounts.loginTwitch((code) => win.webContents.send('twitch-code', code))
+    : accounts.loginKick())));
   handle('login-cancel', (p) => accounts.cancel(p));
   handle('logout', (p) => accounts.logout(p));
   handle('moderate', (key, action, what) => attempt(() => {
