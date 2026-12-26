@@ -56,7 +56,7 @@ const defaults = {
   headUptime: false, headViewers: false, headCategory: false, headTitle: false, badgesOff: [], readable: true, comma: true, boldNames: true, colorNames: true, linksDouble: false,
   // The other pages
   nicknames: [], commands: [], filters: [], hotkeys: {}, timeouts: [1, 10, 60, 1440, 10080], notifyLive: [], notifySound: false,
-  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, autoUpdate: true, highlightsTab: false, history: false, historyAsked: false,
+  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, autoUpdate: true, colorsOff: [], highlightsTab: false, history: false, historyAsked: false,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 // Saved settings over the defaults. A setting damaged by hand goes back to its default.
@@ -140,7 +140,6 @@ async function init() {
   api.onUpdateReady(showUpdate);
   if (got.updateReady) showUpdate(got.updateReady);
   version = got.version;
-  $('#app-name').textContent = `Steezorino ${version}`;
   document.body.classList.toggle('mac', Boolean(mac));
   hasEulerKey = got.hasEulerKey;
   if (dock) { document.body.classList.add('dock'); api.onConfig(follow); }
@@ -209,6 +208,7 @@ function applySettings() {
   set('--overlay', Math.min(100, Math.max(0, s.overlayOpacity)) / 100);
   const on = { 'no-time': s.timeFormat === 'Disable', alt: s.alternate, lines: s.lines, fade: s.fade, 'hide-gone': s.hideDeleted, 'no-reply': !s.replyContext, 'no-thumb': s.hideThumb, 'no-marks': s.hideMarks, clip: s.maxLines > 0, 'last-line': s.lastLine, 'bold-at': s.boldNames };
   for (const [k, v] of Object.entries(on)) $('#splits').classList.toggle(k, v);
+  for (const c of COLORS) root.classList.toggle(`off-${c}`, s.colorsOff.includes(c));
   document.body.classList.toggle('light-mode', s.light);
   document.body.classList.toggle('compact', s.tabStyle === 'Compact');
   document.body.classList.toggle('no-close', !s.tabClose);
@@ -604,15 +604,21 @@ function drawBadge(b) {
   return img;
 }
 
+// The message colors people can switch off one by one.
+const COLORS = ['news', 'twitch-sub', 'kick', 'money', 'tiktok', 'streak', 'hl'];
 // The color of a message's mark beside the scrollbar, or none.
 function markOf(el) {
   const is = (c) => el.classList.contains(c);
-  if (is('hl')) return 'hl';
-  if (is('first') || is('notice')) return 'news';
-  if (is('streak') || is('raid')) return 'streak';
-  if (is('bits') || is('from-youtube') || (is('from-kick') && is('gift'))) return 'money';
-  if (is('follow') || !is('ev')) return '';
-  return ['kick', 'tiktok'].find((p) => is(`from-${p}`)) || 'twitch-sub';
+  const on = (c) => !S().colorsOff.includes(c);
+  // A message can fit more than one color. The first that is on is shown.
+  if (is('hl') && on('hl')) return 'hl';
+  if ((is('first') || is('notice')) && on('news')) return 'news';
+  if ((is('streak') || is('raid')) && on('streak')) return 'streak';
+  if ((is('bits') || is('from-youtube') || (is('from-kick') && is('gift'))) && on('money')) return 'money';
+  if (is('from-kick') && is('sub') && on('kick')) return 'kick';
+  if (is('from-tiktok') && !is('follow') && on('tiktok')) return 'tiktok';
+  if (is('from-twitch') && is('sub') && on('twitch-sub')) return 'twitch-sub';
+  return '';
 }
 
 let odd = false;

@@ -96,7 +96,7 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .marks { position: absolute; inset: 0 0 0 auto; width: 10px; pointer-events: none; }
 .marks i { position: absolute; right: 2px; width: 6px; height: 3px; }
 .mark-hl { background: #ff3b45; } .mark-twitch-sub { background: #c466ff; } .mark-kick { background: #53fc18; } .mark-money { background: #ff7a00; } .mark-tiktok { background: #25f4ee; } .mark-news { background: #ffe000; } .mark-streak { background: #0082ff; }
-.colors { list-style: none; padding: 2px 0 6px; } .colors li { display: flex; align-items: center; gap: 9px; color: var(--dim); } .colors i { width: 12px; height: 6px; border-radius: 1px; }
+.colors { list-style: none; padding: 2px 0 6px; } .colors label { display: flex; align-items: center; gap: 9px; color: var(--dim); } .colors i { width: 12px; height: 6px; border-radius: 1px; }
 .no-marks .marks { display: none; }
 .log::-webkit-scrollbar { width: 10px; }
 .no-thumb .log::-webkit-scrollbar-thumb { background: transparent !important; }
@@ -122,16 +122,16 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .alt .m.odd { background: var(--alt); }
 .m:hover { background: var(--hover) !important; }
 .fade .m.old { opacity: .5; }
-.m.hl.hl { background: var(--hl) !important; }
+:root:not(.off-hl) .m.hl.hl { background: var(--hl) !important; }
 .m.gone { opacity: .45; }
 .hide-gone .m.gone { display: none; }
 .lines .m { border-bottom: 1px solid var(--rule); }
 .last-line .m.seen { border-bottom: var(--last-line); }
 .clip .m:not(.whole) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }
-.m.first { background: var(--first) !important; }
-.m.bits { background: var(--money) !important; }
-.m.ev.raid { background: var(--note) !important; }
-.m.ev.notice { background: var(--shout) !important; }
+:root:not(.off-news) .m.first { background: var(--first) !important; }
+:root:not(.off-money) .m.bits { background: var(--money) !important; }
+:root:not(.off-streak) .m.ev.raid { background: var(--note) !important; }
+:root:not(.off-news) .m.ev.notice { background: var(--shout) !important; }
 .m .time { color: var(--dim); font-size: .84em; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .no-time .time { display: none; }
 .m .tag { display: inline-block; width: 2.3em; font-size: .78em; font-weight: 700; }
@@ -157,19 +157,19 @@ button { cursor: pointer; border: 0; background: none; border-radius: 4px; }
 .modbtn:disabled { opacity: .4; }
 .modbtn .line-icon { width: 13px; height: 13px; }
 .act { font-style: italic; }
-.m.ev { background: var(--ev) !important; padding-top: 4px; padding-bottom: 4px; }
+.m.ev { padding-top: 4px; padding-bottom: 4px; }
 .m.soft { padding: 2px 10px; }
-.m.soft.sub { background: var(--sub) !important; color: var(--text); }
-.m.soft.sub.kick { background: var(--sub-kick) !important; }
-.m.soft.streak { background: var(--note) !important; color: var(--text); }
+:root:not(.off-twitch-sub) .m.soft.sub.twitch { background: var(--sub) !important; }
+.m.soft.sub, .m.soft.streak { color: var(--text); }
+:root:not(.off-streak) .m.soft.streak { background: var(--note) !important; }
 .said, .soft .time { color: var(--said); }
 .sub.soft .said, .sub.soft .time { color: var(--said-sub); }
 .sub.soft.kick .said, .sub.soft.kick .time { color: var(--said-kick); }
 .news { margin: 2px -10px -2px; padding: 2px 10px; border-top: 1px solid #ffffff14; }
-.m.ev.from-kick.sub { background: var(--sub-kick) !important; }
-.m.ev.from-kick.gift, .m.ev.from-youtube { background: var(--money) !important; }
-.m.ev.from-tiktok { background: var(--tt) !important; }
-.m.ev.from-tiktok.follow { background: var(--tt-soft) !important; }
+:root:not(.off-kick) .m.ev.from-kick.sub { background: var(--sub-kick) !important; }
+:root:not(.off-money) .m.ev.from-kick.gift, :root:not(.off-money) .m.ev.from-youtube { background: var(--money) !important; }
+:root:not(.off-tiktok) .m.ev.from-tiktok { background: var(--tt) !important; }
+:root:not(.off-tiktok) .m.ev.from-tiktok.follow { background: var(--tt-soft) !important; }
 .evt { font-weight: 600; }
 .amt { font-weight: 700; color: var(--accent); margin-left: 6px; }
 .tiny { font-size: .78em; color: var(--accent); margin-right: 5px; }
@@ -517,3 +517,4 @@ dialog.wide .found { max-height: none; height: calc(100% - 90px); }
 .steps code { overflow-wrap: anywhere; }
 /* A menu is always on top of what was there before it. */
 .menu { z-index: 60; }
+.colors label { cursor: pointer; padding: 2px 0; } .colors input { margin: 0; }

@@ -169,7 +169,10 @@ const PAGES = {
         box('hideDeleted', 'Hide deleted messages'),
         pick('timeFormat', 'Message timestamp format', TIME_FORMATS, 'a = AM or PM, zzz = milliseconds'),
         box('events', 'Show subs, gifts, follows and raids'),
-        h('ul', { class: 'free colors' }, [['twitch-sub', 'Twitch subs and gifted subs'], ['kick', 'Kick subs and gifted subs'], ['money', 'Bits, Kicks, Super Chats and YouTube members'], ['tiktok', 'TikTok gifts'], ['news', 'Announcements and first messages'], ['streak', 'Raids and watch streaks'], ['hl', 'Your highlights']].map(([c, t]) => h('li', {}, h('i', { class: `mark-${c}` }), t))),
+sub('Message colors'), text('Untick a color to show those messages without it. Its marks beside the scrollbar go too.'),
+        h('div', { class: 'free colors' }, [['news', 'Yellow: announcements and first messages'], ['twitch-sub', 'Purple: Twitch subs and gifted subs'], ['kick', 'Green: Kick subs and gifted subs'], ['money', 'Orange: bits, Kicks, Super Chats and YouTube members'], ['tiktok', 'Teal: TikTok gifts and follows'], ['streak', 'Blue: raids and watch streaks'], ['hl', 'Red: your highlights']]
+          .map(([c, t]) => { const b = boxIn('colorsOff', c, t); b.firstChild.after(h('i', { class: `mark-${c}` })); return b; })),
+        h('hr'),
         pick('maxLines', 'Limit message height', [[0, 'Never'], ...[2, 3, 4, 5].map((n) => [n, `${n} lines`])], 'Click a shortened message to see all of it.'),
         pick('deletedLimit', 'Limit length of deleted messages', [[0, 'No limit'], ...[50, 100, 200, 300, 400].map((n) => [n, `${n} characters`])]),
         h('hr'),
