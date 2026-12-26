@@ -167,9 +167,16 @@ app.whenReady().then(() => {
       tellBrowser();
     },
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
-    replay: () => hub.replay({ room: 1200 }),
+    replay: (key) => hub.replay(key ? { keys: new Set([key]), room: 300 } : { room: 1200 }),
+    extension: JSON.parse(fs.readFileSync(path.join(here, '../../extension/manifest.json'), 'utf8')).version,
+    channel: oneChat,
+    wanted: () => applySources(),
     call: (fn, args) => {
-      if (fn === 'init') return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all() };
+      if (fn === 'init') {
+        const one = args[0]?.chat ? oneChat(args[0].chat) : null;
+        return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all(),
+          ...(one ? { tab: { name: one.channel, splits: [{ id: 'embed', title: '', sources: [{ platform: one.platform, channel: one.channel }], hidden: [], noSend: [], size: 1 }] } } : {}) };
+      }
       if (fn === 'statuses') return hub.statuses();
       if (!SHARED.has(fn)) throw new Error('blocked');
       return calls[fn](...args);
@@ -187,12 +194,19 @@ app.whenReady().then(() => {
   updates = startUpdates({ auto: () => opt().autoUpdate !== false, feed: dev?.updates, fetch, version: app.getVersion(), onProgress: (p) => send('update-progress', p), onReady: (v) => { updateReady = v; send('update-ready', v); drawTray(); } });
 });
 
+// "twitch:Tfue" -> { platform, channel, key }, or null
+function oneChat(text) {
+  const [, platform, name] = /^(twitch|kick):(.{1,60})$/.exec(String(text)) || [];
+  const channel = platform && normalizeChannel(platform, name);
+  return channel ? { platform, channel, key: `${platform}:${channel}` } : null;
+}
+
 // Browsers load the extension from an ordinary folder, so a copy is kept beside
 // the settings. It is renewed when a new version of the app brings a new one.
 const extensionDir = () => path.join(app.getPath('userData'), 'browser-extension');
 function copyExtension() {
   const from = path.join(here, '../../extension');
-  const list = ['manifest.json', 'background.js', 'where.js', 'popup.html', 'popup.js', 'icons/16.png', 'icons/32.png', 'icons/48.png', 'icons/128.png'];
+  const list = ['manifest.json', 'background.js', 'where.js', 'popup.html', 'popup.js', 'content.js', 'content.css', 'chat.html', 'chat.js', 'icons/16.png', 'icons/32.png', 'icons/48.png', 'icons/128.png'];
   fs.mkdirSync(path.join(extensionDir(), 'icons'), { recursive: true });
   for (const f of list) {
     const data = fs.readFileSync(path.join(from, f));
@@ -207,7 +221,7 @@ const barColors = (o = {}) => { const ok = (c, d) => (/^#[0-9a-f]{6}$/i.test(c |
 
 // Every chat that is open anywhere stays connected, once.
 function applySources() {
-  hub.setSources([...mainSources, ...popups.sources()]);
+  hub.setSources([...mainSources, ...popups.sources(), ...dock.sources()]);
   live.soon();
 }
 

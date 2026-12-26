@@ -4,7 +4,8 @@ import { tidy, place as arrange, order, sideOf, neighbour } from './layout.js';
 import { formatTime, uptime, comboOf, hotkey, HOTKEYS, compileFilter, rank, expandCommand, longLength, shortLength, parseLengths, roomText } from './format.js';
 
 // A split in its own window ('window', or 'overlay' for one to see through), the
-// emote picker in one ('emotes'), or Settings ('settings').
+// emote picker in one ('emotes'), Settings ('settings'), or a chat inside Twitch or
+// Kick in the browser ('embed').
 const popup = new URLSearchParams(location.search).get('popup');
 const quiet = async () => {};
 const settingsWin = popup === 'settings';
@@ -334,6 +335,9 @@ function onBatch(batch) {
       if (data.hl && !data.history && !data.replay) ping(data.key);
       if (data.user?.name) seen(data.user);
       fresh.push(data);
+    } else if (type === 'closed') {
+      // No window shows this chat any more, so nothing of it is kept.
+      if (!cfg.tabs.some((t) => t.splits.some((s) => s.sources.some((x) => keyOf(x) === data.key)))) for (const m of [history, status, statusTold, pins, rooms]) m.delete(data.key);
     } else if (type === 'sorted') {
       sort.add(data.key);
     } else if (type === 'room') {
@@ -1315,7 +1319,8 @@ class SplitView {
       mine && !adds && ['Add a chat', null, { sub: this.addItems().slice(0, -1) }],
       mine && ['Watching now', () => followBrowser(s, !s.watching), { check: Boolean(s.watching) }],
       mine && ['Close', () => this.close(), { key: 'closeSplit' }],
-      popup && ['Close', () => api.popupClose()],
+      popup && popup !== 'embed' && ['Close', () => api.popupClose()],
+      popup === 'embed' && [`Show ${PLATFORMS[s.sources[0].platform].name}'s own chat`, () => window.parent.postMessage('steezorino:own-chat', '*')],
       '-',
       mine && ['Popup', () => this.popOut(false), { key: 'popup' }],
       mine && ['Popup overlay', () => this.popOut(true), { key: 'overlay' }],
@@ -2746,7 +2751,7 @@ document.addEventListener('keydown', (e) => {
     save(); applySettings();
   };
   const run = {
-    change: !dock && v?.s && (() => editSplit(v.s)), closeSplit: popup ? () => api.popupClose() : !dock && (() => (v?.close ? v.close() : null)), popup: !dock && v?.popOut && (() => v.popOut(false)), overlay: !dock && v?.popOut && (() => v.popOut(true)),
+    change: !dock && v?.s && (() => editSplit(v.s)), closeSplit: popup === 'embed' ? null : popup ? () => api.popupClose() : !dock && (() => (v?.close ? v.close() : null)), popup: !dock && v?.popOut && (() => v.popOut(false)), overlay: !dock && v?.popOut && (() => v.popOut(true)),
     overlayLock: api.overlayLock && !dock && (() => api.overlayLock()), clip: () => clipThat({ currentTarget: $('#clip') }),
     reconnect: v?.reconnect && (() => v.reconnect()), reload: v?.reload && (() => v.reload(false)), clear: v?.clear && (() => v.clear()), modMode: v?.setModMode && (() => v.setModMode(!v.s.modMode)),
     up: () => page(-1), down: () => page(1), top: () => { const l = v?.log?.el; if (l) l.scrollTop = 0; }, bottom: () => v?.log?.bottom?.(),

@@ -272,14 +272,15 @@ sub('Message colors'), text('Untick a color to show those messages without it. I
       show(r);
       steps.replaceChildren(
         h('li', {}, 'In Chrome, Edge or Brave, paste this in the address bar and press Enter', h('div', { class: 'opt' }, h('code', {}, 'chrome://extensions'), copy('chrome://extensions'))),
-        h('li', {}, 'Turn on Developer mode. In Chrome the switch is at the top right'),
+        h('li', {}, 'Turn on Developer mode and leave it on. In Chrome the switch is at the top right'),
         h('li', {}, 'Click Load unpacked. In the window that opens, paste this into the Folder box, then click Select Folder', h('div', { class: 'opt' }, h('code', {}, r.folder), copy(r.folder))),
         h('li', {}, 'Open a stream on Twitch or Kick. In Steezorino, make a new tab and click Watching now'));
     });
     linkShown = show;
     return [
       ['Watching now', text('A small extension for your browser. A tab set to Watching now shows the chat of whatever Twitch or Kick stream you have open, and changes when you switch streams.'), h('div', { class: 'free' }, state)],
-      ['Add it to your browser', h('div', { class: 'free' }, steps), text('It only sees Twitch and Kick pages, and only talks to Steezorino on this computer. After a Steezorino update, restart your browser to update the extension too.')],
+      ['Replace the site\'s chat', text('With the extension, Twitch shows Steezorino\'s chat instead of its own while Steezorino is open. To change that, click the Steezorino icon in your browser and tick or untick Replace Twitch chat or Replace Kick chat.')],
+      ['Add it to your browser', h('div', { class: 'free' }, steps), text('It only sees Twitch and Kick pages, and only talks to Steezorino on this computer. It keeps itself up to date.')],
     ];
   },
   'OBS dock': () => {

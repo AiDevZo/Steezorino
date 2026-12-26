@@ -18,10 +18,10 @@ export const EXTENSION = 'chrome-extension://bfadbbhajndglgjmfblggnnjajcfclob';
 const BEHIND = 4_000_000; // unread bytes after which a stuck dock is dropped; it reloads by itself
 
 export class Dock {
-  constructor({ dir, ui, config, port = 37146, call, replay, watching }) {
-    Object.assign(this, { ui, config, port, call, replay, watching });
+  constructor({ dir, ui, config, port = 37146, call, replay, watching, extension, channel, wanted }) {
+    Object.assign(this, { ui, config, port, call, replay, watching, extension, channel, onWanted: wanted });
     this.dir = dir;
-    this.clients = new Set();
+    this.clients = new Map(); // connection -> the one chat it shows, or null for all
     if (!/^[\w-]{32}$/.test(config.get('dockKey') || '') || !/^[a-f0-9]{16}$/.test(config.get('dockId') || '')) this.newAddress();
     this.error = '';
   }
@@ -44,7 +44,7 @@ export class Dock {
     try { fs.writeFileSync(this.file, RESET_PAGE); } catch {}
     this.newAddress();
     this.writeFile();
-    for (const r of this.clients) r.end();
+    for (const r of this.clients.keys()) r.end();
     this.clients.clear();
     return this.info();
   }
@@ -54,7 +54,7 @@ export class Dock {
     this.server.on('error', (e) => { this.error = e.code === 'EADDRINUSE' ? 'Another program is using the OBS dock\'s port. Close it, then restart Steezorino.' : `The OBS dock could not start: ${e.message}`; });
     this.server.listen(this.port, '127.0.0.1');
     this.writeFile();
-    this.beat = setInterval(() => { for (const r of this.clients) r.write(':\n\n'); }, 20_000);
+    this.beat = setInterval(() => { for (const r of this.clients.keys()) r.write(':\n\n'); }, 20_000);
   }
 
   origin() { return `http://127.0.0.1:${this.port}`; }
@@ -62,8 +62,13 @@ export class Dock {
 
   push(name, data) {
     if (!this.clients.size) return;
-    const text = frame(name, data);
-    for (const r of this.clients) if (r.writableLength > BEHIND) r.destroy(); else r.write(text);
+    let text = null;
+    for (const [r, only] of this.clients) {
+      if (r.writableLength > BEHIND) { r.destroy(); continue; }
+      // A chat inside a site gets its own channel only.
+      const mine = only && name === 'chat' ? data.filter((x) => x.data.key === only.key) : data;
+      if (mine === data) r.write(text ??= frame(name, data)); else if (mine.length) r.write(frame(name, mine));
+    }
   }
 
   allowed(q) {
@@ -85,7 +90,7 @@ export class Dock {
     let said;
     try { said = JSON.parse(body); } catch { return end(400); }
     this.watching?.(said && typeof said === 'object' ? said : {});
-    end(200, { ok: true });
+    end(200, { ok: true, chat: `${this.origin()}/${this.key}/`, extension: this.extension });
   }
 
   async serve(q, r) {
@@ -93,7 +98,8 @@ export class Dock {
     const head = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' };
     const refuse = (code) => { r.writeHead(code, head); r.end(); };
     if (!this.allowed(q)) return refuse(404);
-    const name = q.url.slice(this.key.length + 2).split('?')[0];
+    const [name, query] = q.url.slice(this.key.length + 2).split('?');
+    const asks = new URLSearchParams(query || '');
 
     if (q.method === 'POST' && name === 'call') {
       if (q.headers.origin !== this.origin() || q.headers['content-type'] !== 'application/json') return refuse(403);
@@ -108,22 +114,32 @@ export class Dock {
     if (q.method !== 'GET') return refuse(405);
     if (name === 'ready.js') { r.writeHead(200, { ...head, 'Content-Type': 'text/javascript' }); return r.end(''); }
     if (name === 'events') {
-      if (this.clients.size >= 10) return refuse(503);
+      if (this.clients.size >= 24) return refuse(503);
+      const only = asks.has('chat') ? this.channel(asks.get('chat')) : null;
+      if (asks.has('chat') && !only) return refuse(400);
       r.writeHead(200, { ...head, 'Content-Type': 'text/event-stream' });
-      r.write(frame('chat', this.replay()));
-      this.clients.add(r);
-      r.on('close', () => this.clients.delete(r));
+      r.write(frame('chat', this.replay(only?.key)));
+      this.clients.set(r, only);
+      if (only) this.onWanted();
+      // A page that is loaded again comes back within moments.
+      r.on('close', () => { this.clients.delete(r); if (only) setTimeout(() => this.onWanted(), 8000).unref?.(); });
       return;
     }
     if (!Object.hasOwn(FILES, name)) return refuse(404);
     const [file, type] = FILES[name];
     let text = fs.readFileSync(path.join(this.ui, file), 'utf8');
     if (!name) text = text.replace("default-src 'none';", "default-src 'none'; connect-src 'self';").replace('<script src="app.js"', '<script src="dock-api.js"></script>\n<script src="app.js"');
+    // The chat may sit inside the extension's page on these two sites, nowhere else.
+    const inside = !name && asks.get('popup') === 'embed';
+    if (inside) { delete head['X-Frame-Options']; head['Content-Security-Policy'] = `frame-ancestors ${EXTENSION} https://www.twitch.tv https://kick.com`; }
     r.writeHead(200, { ...head, 'Content-Type': `${type}; charset=utf-8` });
     r.end(text);
   }
 
-  stop() { clearInterval(this.beat); for (const r of this.clients) r.end(); this.server?.close(); }
+  // The channels that chats inside a site need.
+  sources() { return [...this.clients.values()].filter(Boolean).map(({ platform, channel }) => ({ platform, channel })); }
+
+  stop() { clearInterval(this.beat); for (const r of this.clients.keys()) r.end(); this.server?.close(); }
 }
 
 const frame = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;

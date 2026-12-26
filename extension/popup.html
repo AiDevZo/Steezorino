@@ -8,10 +8,15 @@
   p { margin: 6px 0; color: #9a9aa5; }
   b { color: #e9e9ec; font-size: 15px; overflow-wrap: anywhere; }
   .dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #9a9aa5; }
+  label { display: flex; align-items: center; gap: 8px; margin-top: 8px; cursor: pointer; } input { margin: 0; accent-color: #ffb224; }
+  hr { border: 0; border-top: 1px solid #2b2b31; margin: 12px 0 10px; }
   .on { background: #46c26a; } .off { background: #ff6b6b; }
 </style>
 <h1><img src="icons/32.png" width="20" height="20" alt=""> Steezorino</h1>
 <p id="app">Looking for the app...</p>
 <p id="now"></p>
+<hr>
+<label><input type="checkbox" id="replaceTwitch"> Replace Twitch chat</label>
+<label><input type="checkbox" id="replaceKick"> Replace Kick chat</label>
 <script src="popup.js" type="module"></script>
 </html>

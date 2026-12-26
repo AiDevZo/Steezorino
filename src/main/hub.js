@@ -26,7 +26,7 @@ export class Hub {
 
   setSources(list) {
     const want = new Map(list.map((s) => [`${s.platform}:${s.channel}`, s]));
-    for (const [key, c] of this.live) if (!want.has(key)) { c.stop(); this.live.delete(key); this.recent.delete(key); }
+    for (const [key, c] of this.live) if (!want.has(key)) { c.stop(); this.live.delete(key); this.recent.delete(key); this.push('closed', { key }); }
     for (const [key, s] of want) {
       const Type = TYPES[s.platform];
       if (this.live.has(key) || !Type) continue;

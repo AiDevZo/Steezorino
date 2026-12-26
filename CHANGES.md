@@ -1,11 +1,8 @@
 ### What's new
 
+- The browser extension can put Steezorino's chat right on Twitch, in place of Twitch's own chat, while Steezorino is open. Click the Steezorino icon in your browser to turn it off, or to turn it on for Kick
+- The extension keeps itself up to date from now on
+- Switch any message color on or off: Settings, General, Messages, Message colors
 - The top bar just says Steezorino
-- Switch any message color on or off: Settings, General, Messages, Message colors. All of them are on unless you change that
 
-From 1.10.0:
-
-- **Watching now:** a browser extension for Chrome, Edge and Brave. Open a stream on Twitch or Kick and its chat shows up in Steezorino by itself. Add it under Settings, Browser extension
-- A cleaner top bar, with your account and a gear for Settings
-- "First message" sits at the top right of the message
-- You can go back to an older version: Settings, About, Older versions
+**Already added the extension?** Do this once: open chrome://extensions, click the round arrow on Steezorino, then reload Twitch.

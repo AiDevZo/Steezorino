@@ -111,7 +111,7 @@ test('the browser extension knows a channel page from any other page', () => {
 });
 test('only the extension itself may say what is watched', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dock-')); const data = { }; const got = [];
-  const dock = new Dock({ dir, ui: dir, port: 37199, config: { get: (k) => data[k], set: (k, v) => { data[k] = v; } }, call: () => {}, replay: () => [], watching: (x) => got.push(x) });
+  const dock = new Dock({ dir, ui: dir, port: 37199, config: { get: (k) => data[k], set: (k, v) => { data[k] = v; } }, call: () => {}, replay: () => [], watching: (x) => got.push(x), channel: () => null, wanted: () => {} });
   dock.start(); await new Promise((r) => dock.server.on('listening', r));
   const ask = (headers, body = '{"platform":"twitch","channel":"tfue"}', method = 'POST', host = '127.0.0.1:37199') => new Promise((ok) => { const q = http.request({ port: 37199, host: '127.0.0.1', path: '/watching', method, headers: { host, 'content-type': 'application/json', ...headers } }, (r) => { r.resume(); ok(r.statusCode); }); q.end(method === 'POST' ? body : undefined); });
   assert.equal(await ask({ origin: EXTENSION }), 200);
