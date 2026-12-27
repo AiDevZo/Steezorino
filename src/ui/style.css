@@ -518,3 +518,18 @@ dialog.wide .found { max-height: none; height: calc(100% - 90px); }
 /* A menu is always on top of what was there before it. */
 .menu { z-index: 60; }
 .colors label { cursor: pointer; padding: 2px 0; } .colors input { margin: 0; }
+
+/* The card about a live stream, under the bar above a chat */
+.tip.stream { width: max-content; max-width: min(340px, calc(100vw - 8px)); padding: 12px 16px; }
+.tip.stream .one { display: grid; gap: 4px; justify-items: center; }
+.tip.stream .one + .one { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tip.stream .one > img { width: 300px; max-width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; margin: 0 0 4px; border-radius: 6px; background: var(--line); }
+.tip.stream.many .one > img { width: 180px; }
+.tip.stream b { font-size: 14px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tip.stream .whose { display: flex; align-items: center; gap: 6px; }
+.tip.stream .whose .plat { width: 13px; height: 13px; margin: 0; }
+
+/* Private things in Settings while Streamer Mode is on */
+.covered { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px dashed var(--edge); border-radius: 6px; color: var(--dim); }
+
+.tab .watch-tag { margin: 0 1px 0 -4px; } .tab .watch-tag .line-icon { width: 14px; height: 14px; }

@@ -129,3 +129,8 @@ test('only the extension itself may say what is watched', async () => {
   assert.equal(EXTENSION, `chrome-extension://${id}`);
   dock.stop(); dock.server.closeAllConnections();
 });
+
+test('a live Kick channel has its picture, and only from its own number', () => {
+  assert.equal(kickLive({ is_live: true, channel_id: 668, session_title: 'x' }).picture, 'https://web.kick.com/api/v1/channels/668/thumbnail.jpeg?height=360');
+  assert.equal(kickLive({ is_live: true, channel_id: '1/../x' }).picture, '');
+});

@@ -175,7 +175,7 @@ app.whenReady().then(() => {
       if (fn === 'init') {
         const one = args[0]?.chat ? oneChat(args[0].chat) : null;
         return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all(),
-          ...(one ? { tab: { name: one.channel, splits: [{ id: 'embed', title: '', sources: [{ platform: one.platform, channel: one.channel }], hidden: [], noSend: [], size: 1 }] } } : {}) };
+          ...(one ? { streaming, tab: { name: one.channel, splits: [{ id: 'embed', title: '', sources: [{ platform: one.platform, channel: one.channel }], hidden: [], noSend: [], size: 1 }] } } : {}) };
       }
       if (fn === 'statuses') return hub.statuses();
       if (!SHARED.has(fn)) throw new Error('blocked');
@@ -353,7 +353,7 @@ function announce(key, s) {
 
 // Looked for only while Streamer Mode is on automatic.
 function watchStreaming() {
-  const tell = (v) => { if (v !== streaming) { streaming = v; if (win && !win.isDestroyed()) win.webContents.send('streaming', v); popups?.send('streaming', v); } };
+  const tell = (v) => { if (v !== streaming) { streaming = v; if (win && !win.isDestroyed()) win.webContents.send('streaming', v); popups?.send('streaming', v); toSettings('streaming', v); dock?.push('streaming', v); } };
   if (dev?.streaming != null) return tell(dev.streaming);
   if ((opt().streamerMode || 'Automatic') !== 'Automatic' || process.platform !== 'win32') return tell(false);
   execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15_000, maxBuffer: 4_000_000 }, (e, out) => { if (!e) tell(hasStreaming(out)); });

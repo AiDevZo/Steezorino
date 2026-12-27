@@ -7,7 +7,7 @@ export class Live {
   // said(connector, live): a stream in an open chat began or ended.
   constructor({ fetch, endpoints, accounts, open, watch, push, announce, said, every = EVERY }) {
     Object.assign(this, { fetch, ep: endpoints, accounts, open, watch, push, announce, said, every });
-    this.now = new Map(); // key -> { live, viewers?, title?, category?, since? }
+    this.now = new Map(); // key -> { live, viewers?, title?, category?, since?, picture? }
     this.told = new Map(); // key -> was it live the last time it was asked
   }
 
@@ -61,7 +61,7 @@ export class Live {
       const on = new Map(r.body.data.map((s) => [String(s.user_login).toLowerCase(), s]));
       for (const n of part) {
         const s = on.get(n.toLowerCase());
-        found.set(`twitch:${n}`, s ? { live: true, viewers: s.viewer_count, title: s.title, category: s.game_name, since: Date.parse(s.started_at) || null } : { live: false });
+        found.set(`twitch:${n}`, s ? { live: true, viewers: s.viewer_count, title: s.title, category: s.game_name, since: Date.parse(s.started_at) || null, picture: String(s.thumbnail_url || '').replace('{width}', '440').replace('{height}', '248') } : { live: false });
       }
     }
   }
@@ -87,7 +87,8 @@ export function kickLive(s) {
   // Kick leaves out that its times are UTC.
   const at = String(s.start_time || s.created_at || '');
   const since = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(at) ? at : `${at.replace(' ', 'T')}Z`) || null;
-  return { live: true, viewers: s.viewer_count ?? s.viewers, title: s.session_title, category: s.categories?.[0]?.name, since };
+  return { live: true, viewers: s.viewer_count ?? s.viewers, title: s.session_title, category: s.categories?.[0]?.name, since,
+    picture: Number(s.channel_id) ? `https://web.kick.com/api/v1/channels/${Number(s.channel_id)}/thumbnail.jpeg?height=360` : '' };
 }
 
 // Is a program for streaming running? Windows only, by name.

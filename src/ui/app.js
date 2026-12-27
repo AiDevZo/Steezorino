@@ -53,7 +53,8 @@ const defaults = {
   // Emotes
   emotes: true, moving: true, movingFocused: false, zeroWidth: true, colon: true, smartEmotes: false, emoteSize: 1, tightEmotes: false, unlisted7tv: false, emoteTip: 'Always show', tipSize: 'Medium', emotesOff: [],
   // Streamer Mode, Sound, Advanced
-  streamerMode: 'Automatic', streamerNoAvatars: true, streamerNoViewers: true, streamerNoNotes: true, streamerMute: true, streamerNoLive: true, sound: false,
+  streamerMode: 'Automatic', streamerNoAvatars: true, streamerNoViewers: true, streamerNoUptime: true, streamerNoTitle: false, streamerNoCategory: false, streamerNoPicture: false, streamerNoSecrets: true, streamerNoNotes: true, streamerMute: true, streamerNoLive: true, sound: false,
+  hoverPicture: true, hoverTitle: true, hoverUptime: true, hoverViewers: true, hoverCategory: false, askClose: false,
   headUptime: false, headViewers: false, headCategory: false, headTitle: false, badgesOff: [], readable: true, comma: true, boldNames: true, colorNames: true, linksDouble: false,
   // The other pages
   nicknames: [], commands: [], filters: [], hotkeys: {}, timeouts: [1, 10, 60, 1440, 10080], notifyLive: [], notifySound: false,
@@ -67,6 +68,8 @@ function withDefaults(saved) {
     if (!(k in defaults)) { if (k === 'timestamps' && v === false && !saved.timeFormat) out.timeFormat = 'Disable'; continue; }
     if (typeof v === typeof defaults[k] && v !== null && Array.isArray(v) === Array.isArray(defaults[k])) out[k] = v;
   }
+  // One switch used to cover both.
+  if (saved?.streamerNoViewers === false && saved.streamerNoUptime === undefined) out.streamerNoUptime = false;
   if (!out.timeouts.length) out.timeouts = [...defaults.timeouts];
   return out;
 }
@@ -156,7 +159,7 @@ async function init() {
   if (!dock) { api.onBrowser(onBrowser); browser = await api.browser(); for (const t of cfg.tabs) for (const s of t.splits) if (s.watching) putWatched(s); }
   api.onEmotePick?.(({ split, item }) => (views.find((v) => v.s?.id === split) || theView())?.insert?.(item));
   api.onLive((l) => { onAir = l; drawTabs(); for (const v of views) v.drawLive?.(); });
-  api.onStreaming((on) => { streaming = on; for (const v of views) v.drawLive?.(); });
+  api.onStreaming((on) => { streaming = on; coverUp(); for (const v of views) { v.drawLive?.(); v.drawStatus?.(); } });
   api.onAccounts((a) => { accounts = a; views.forEach((v) => { v.drawSend?.(); v.tray?.load(); v.checkMod?.(); }); drawWho(); });
   applySettings();
   drawWho();
@@ -219,7 +222,10 @@ function applySettings() {
   api.onTop(s.onTop);
   api.tray?.(s.tray);
   compileRules();
+  coverUp();
 }
+// Private things in Settings hide or come back when Streamer Mode changes.
+const coverUp = () => { for (const x of document.querySelectorAll('.priv')) x.redo(); if (accounts) drawWho(); };
 // The edges of an overlay: a bar to move it by, a lock, and a corner to size it.
 function drawFrame({ locked }) {
   document.body.classList.add('popup', popup);
@@ -515,10 +521,64 @@ function showTip(img) {
 document.addEventListener('pointerover', (e) => {
   shift = e.shiftKey;
   const img = e.target.closest?.('.emo, .pick, .badge');
-  if (img === tip?.img) return;
+  const head = !img && !e.target.closest?.('.icon') && e.target.closest?.('.head');
+  if (head?.view) { under = null; if (tip?.img !== head) showStream(head); return; }
+  if (img && img === tip?.img) return;
   under = img?.emote || img?.badge ? img : null;
   if (under) showTip(under); else hideTip();
 });
+document.addEventListener('pointerdown', (e) => { if (e.target.closest?.('.head')) hideTip(); }, true);
+
+// What a live channel's line and card may show right now. kind: head or hover.
+function streamFacts(src, kind) {
+  const l = onAir[keyOf(src)];
+  if (!l?.live) return null;
+  const o = S();
+  const can = (what) => o[`${kind}${what}`] && !(streamer() && o[`streamerNo${what}`]);
+  const n = Number(l.viewers);
+  const f = {
+    title: can('Title') && l.title, category: can('Category') && l.category, uptime: can('Uptime') && l.since && uptime(l.since),
+    viewers: can('Viewers') && l.viewers != null && `${n.toLocaleString()} viewer${n === 1 ? '' : 's'}`, picture: can('Picture') && /^https:/.test(l.picture || '') && l.picture,
+  };
+  return Object.values(f).some(Boolean) ? f : null;
+}
+// Rest the pointer on the bar above a chat: a card about its live channels.
+function showStream(head) {
+  hideTip();
+  if ($('.menu')) return;
+  const all = () => head.view.s.sources.map((src) => [src, streamFacts(src, 'hover')]).filter(([, f]) => f);
+  if (!all().length) return;
+  const mine = (tip = { img: head });
+  mine.wait = setTimeout(() => {
+    if (!head.isConnected || !head.matches(':hover')) return hideTip();
+    const el = (mine.el = h('div', { class: 'tip stream', role: 'tooltip' }));
+    const place = () => {
+      const at = head.getBoundingClientRect();
+      const top = at.bottom + 4;
+      el.style.left = `${Math.max(4, Math.min(at.left + at.width / 2 - el.offsetWidth / 2, innerWidth - el.offsetWidth - 4))}px`;
+      el.style.top = `${top + el.offsetHeight <= innerHeight - 4 ? top : Math.max(4, at.top - el.offsetHeight - 4)}px`;
+    };
+    let was = '';
+    const draw = () => {
+      const list = all();
+      if (!list.length) return hideTip();
+      const now = JSON.stringify(list);
+      if (now === was) return;
+      was = now;
+      el.classList.toggle('many', list.length > 1);
+      el.replaceChildren(...list.map(([src, f]) => {
+        const shot = f.picture ? h('img', { alt: '', src: `${f.picture}${f.picture.includes('?') ? '&' : '?'}t=${Math.floor(Date.now() / 300_000)}` }) : '';
+        if (shot) { shot.addEventListener('error', () => { shot.remove(); place(); }); shot.addEventListener('load', place); }
+        const time = f.uptime ? `Live for ${f.uptime}${f.viewers ? ` with ${f.viewers}` : ''}` : f.viewers;
+        return h('div', { class: 'one' }, shot, list.length > 1 ? h('div', { class: 'whose' }, platformMark(src, ''), label(src)) : '', f.title ? h('b', {}, f.title) : '', f.category ? h('div', { class: 'dim' }, f.category) : '', time ? h('div', { class: 'dim' }, time) : '');
+      }));
+      place();
+    };
+    document.body.append(el);
+    draw();
+    mine.watch = setInterval(() => { if (!head.isConnected || !head.matches(':hover') || $('.menu')) hideTip(); else draw(); }, 200);
+  }, 250);
+}
 let under = null; // the emote or badge the pointer is on
 document.addEventListener('keydown', (e) => { if (e.key === 'Shift' && !shift) { shift = true; if (under?.isConnected && S().emoteTip === 'Hold shift') showTip(under); } }, true);
 document.addEventListener('keyup', (e) => { if (e.key === 'Shift') { shift = false; if (S().emoteTip === 'Hold shift') hideTip(); } }, true);
@@ -864,8 +924,9 @@ const maybeLive = (t) => isLive(t) || !t.splits.some((s) => s.sources.length) ||
 function drawWho() {
   const names = [...new Set(['twitch', 'kick'].map((p) => accounts[p]?.name).filter(Boolean).map((n) => n.toLowerCase()))];
   const el = $('#who');
-  el.textContent = accounts.twitch?.name || accounts.kick?.name || 'Sign in';
-  el.title = names.length ? ['twitch', 'kick'].filter((p) => accounts[p]?.name).map((p) => `${PLATFORMS[p].name}: ${accounts[p].name}`).join('\n') : 'Sign in to Twitch or Kick to send messages';
+  const hide = names.length && streamer() && S().streamerNoSecrets;
+  el.textContent = hide ? 'Account' : accounts.twitch?.name || accounts.kick?.name || 'Sign in';
+  el.title = hide ? 'Hidden by Streamer Mode' : names.length ? ['twitch', 'kick'].filter((p) => accounts[p]?.name).map((p) => `${PLATFORMS[p].name}: ${accounts[p].name}`).join('\n') : 'Sign in to Twitch or Kick to send messages';
 }
 const addTabBtn = $('#add-tab');
 function drawTabs() {
@@ -879,7 +940,7 @@ function drawTabs() {
       ondragstart: (e) => e.dataTransfer.setData('app/tab', t.id),
       ondragover: (e) => { if (e.dataTransfer.types.includes('app/tab')) e.preventDefault(); },
       ondrop: (e) => { const id = e.dataTransfer.getData('app/tab'); if (id) { reorder(cfg.tabs, id, t.id); save(); drawTabs(); } },
-    }, h('span', {}, t.name),
+    }, !dock && t.splits.some((x) => x.watching) ? h('i', { class: 'watch-tag', title: 'Watching now: this follows the stream open in your browser' }, lineIcon('live')) : null, h('span', {}, t.name),
     dock ? null : h('button', { class: 'x', title: 'Close tab', 'aria-label': `Close ${t.name}`, onclick: (e) => { e.stopPropagation(); closeTab(t); } }, '×'));
     return el;
   });
@@ -926,7 +987,7 @@ function closeTab(t) {
     if (cfg.active === t.id) cfg.active = cfg.tabs[Math.max(0, i - 1)].id;
     save(); render(); syncSources();
   };
-  has ? confirmBox(`Close "${t.name}"?`, 'Its splits and channels will be removed from Steezorino.', 'Close tab', go) : go();
+  has && S().askClose ? confirmBox(`Close "${t.name}"?`, 'Its splits and channels will be removed from Steezorino.', 'Close tab', go) : go();
 }
 function renameTab(t, el) {
   const input = h('input', { value: t.name, maxLength: 30, onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() });
@@ -1240,6 +1301,7 @@ class SplitView {
     this.shield = h('button', { class: 'icon small', hidden: true, 'aria-pressed': false, title: 'Moderation mode', 'aria-label': 'Moderation mode', onclick: () => this.setModMode(!s.modMode) }, lineIcon('shield')),
     h('button', { class: 'icon small dots', title: 'Options for this split', 'aria-label': 'Options for this split', 'aria-haspopup': 'menu', onclick: (e) => { e.stopPropagation(); this.openMenu(e); } }, lineIcon('dots')),
     dock ? null : h('button', { class: 'icon small add', title: tipFor('newSplit', 'Add a split'), 'aria-label': 'Add a split', onclick: () => addSplit(s.id, 'right') }, '+'));
+    head.view = this;
     head.addEventListener('contextmenu', (e) => { if (!e.target.closest('.chip')) { e.preventDefault(); e.stopPropagation(); this.openMenu(e, true); } });
     this.info = h('div', { class: 'infos' });
     this.notes = h('div', { class: 'notes' });
@@ -1387,12 +1449,9 @@ class SplitView {
     if (!this.info) return;
     const now = this.s.sources.map((x) => (onAir[keyOf(x)]?.live ? 1 : 0)).join();
     if (now !== this.wasLive) { this.wasLive = now; this.drawStatus(); }
-    const o = S();
-    const quiet = streamer() && o.streamerNoViewers;
     this.info.replaceChildren(...this.s.sources.flatMap((src) => {
-      const l = onAir[keyOf(src)];
-      if (!l?.live) return [];
-      const bits = [o.headUptime && !quiet && l.since && uptime(l.since), o.headViewers && !quiet && l.viewers != null && `${Number(l.viewers).toLocaleString()} viewers`, o.headCategory && l.category, o.headTitle && l.title].filter(Boolean);
+      const f = streamFacts(src, 'head');
+      const bits = f ? [f.uptime, f.viewers, f.category, f.title].filter(Boolean) : [];
       return bits.length ? [h('div', { class: 'info', title: bits.join('\n') }, platformMark(src, ''), bits.join('  ·  '))] : [];
     }));
   }
@@ -1404,9 +1463,11 @@ class SplitView {
       const key = keyOf(src);
       const st = status.get(key) || { state: 'connecting' };
       const off = this.s.hidden.includes(key);
+      const about = `${PLATFORMS[src.platform].name}: ${label(src)}\n${words[st.state]}\nClick to ${off ? 'show' : 'hide'} it. Right-click for more.`;
       return h('button', {
         class: `chip ${src.platform}${off ? ' off' : ''}`, 'aria-pressed': !off,
-        title: `${PLATFORMS[src.platform].name}: ${label(src)}\n${words[st.state]}\nClick to ${off ? 'show' : 'hide'} it. Right-click for more.`,
+        // The card about the stream shows instead of this when there is one.
+        title: this.s.sources.some((x) => streamFacts(x, 'hover')) ? '' : about, 'aria-label': about,
         oncontextmenu: (e) => this.chipMenu(e, src),
         onclick: () => { this.s.hidden = off ? this.s.hidden.filter((k) => k !== key) : [...this.s.hidden, key]; save(); this.drawStatus(); this.drawPins(); this.refill(); },
       }, h('span', { class: `dot ${st.state}` }), platformMark(src, ''), h('span', { class: 'who' }, label(src)), onAir[key]?.live ? h('span', { class: 'on-air' }, '(live)') : '');
@@ -2786,6 +2847,6 @@ $('#who').onclick = () => showSettings('Accounts');
 $('#settings').onclick = () => showSettings('General');
 $('#pin').onclick = () => { S().onTop = !S().onTop; save(); applySettings(); };
 
-export { showSettings, popup, h, $, S, cfg, api, mac, version, save, changed, restore, openDialog, closeDialog, accountsBox, eulerRow, obsSteps, updateBox, lineIcon };
+export { showSettings, popup, h, $, S, cfg, api, mac, version, save, changed, restore, openDialog, closeDialog, accountsBox, eulerRow, streamer, obsSteps, updateBox, lineIcon };
 
 init();

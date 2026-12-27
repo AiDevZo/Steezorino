@@ -1,6 +1,6 @@
 // The Settings window. Laid out like Chatterino's: pages on the left, search on
 // top, sections on the right. Every change applies at once; Cancel undoes them.
-import { showSettings, h, $, S, cfg, api, mac, version, save, changed, openDialog, closeDialog, accountsBox, obsSteps, updateBox, restore, lineIcon, eulerRow } from './app.js';
+import { showSettings, h, $, S, cfg, api, mac, version, save, changed, openDialog, closeDialog, accountsBox, obsSteps, updateBox, restore, lineIcon, eulerRow, streamer } from './app.js';
 import { TIME_FORMATS, HOTKEYS, hotkey, comboOf, goodCombo, parseLengths, shortLength, points } from './format.js';
 
 let open = 'General';
@@ -27,13 +27,29 @@ const times = (list) => list.map((n) => [n, n === 1 ? 'Default' : `${n}x`]);
 const text = (...kids) => h('p', { class: 'free' }, ...kids);
 const sub = (t) => h('h4', {}, `${t}:`);
 const link = (t, url) => h('button', { class: 'link', onclick: () => api.open(url) }, t);
-const lines = (k, label, clean = (x) => x) => h('div', { class: 'free' }, h('p', {}, label), h('textarea', {
+// Things others should not see are covered while Streamer Mode is on. Only the
+// person at the computer can uncover them, and leaving the page covers them again.
+function cover(make) {
+  const el = h('div', { class: 'priv' });
+  let hidden = null;
+  const draw = (hide) => {
+    hidden = hide;
+    if (el.contains(document.activeElement)) document.activeElement.blur(); // keeps what was being typed
+    el.replaceChildren(hide ? h('div', { class: 'covered' }, h('span', {}, 'Hidden by Streamer Mode'), h('button', { type: 'button', class: 'alt-btn', onclick: () => draw(false) }, 'Show')) : make());
+  };
+  let on = null;
+  el.redo = () => { const now = streamer() && S().streamerNoSecrets; if (now !== on) { on = now; if (hidden !== now) draw(now); } };
+  el.redo();
+  return el;
+}
+const lines = (k, label, clean = (x) => x) => h('div', { class: 'free' }, h('p', {}, label), cover(() => h('textarea', {
   'aria-label': label, spellcheck: false, value: S()[k].join('\n'),
   onchange: (e) => { S()[k] = [...new Set(e.target.value.split('\n').map((x) => clean(x.trim())).filter(Boolean))]; e.target.value = S()[k].join('\n'); changed(); },
-}));
+})));
 
 // A table people add rows to. fields: [key, heading, placeholder, long?]
-function table(k, fields, add, blank) {
+const table = (...a) => cover(() => openTable(...a));
+function openTable(k, fields, add, blank) {
   const el = h('div', { class: 'free table' });
   const keep = () => changed();
   const draw = (focus) => {
@@ -140,9 +156,13 @@ const PAGES = {
         box('onTop', 'Always on top', 'Keeps Steezorino above other windows.'),
         box('autorun', mac ? 'Start with your Mac' : 'Start with Windows', 'Opens Steezorino when your computer starts.', (on) => api.autorun(on)),
         mac ? null : box('tray', 'Keep running in the system tray when closed', 'Your chats and the OBS dock keep going. Click the icon by the clock to bring the window back.'),
+        box('askClose', 'Ask before closing a tab', `When off, a tab closes right away.${hotkey('reopen', S().hotkeys) ? ` ${hotkey('reopen', S().hotkeys)} brings the last one back.` : ''}`),
         box('tabLive', 'Mark tabs with live channels', 'Shows a red dot on a tab when one of its channels is live. Twitch needs you to be signed in for this.'),
         box('settingsWindow', 'Open settings in its own window', 'Lets you watch the chat change while you choose.', (on) => { if (on && !document.body.classList.contains('settings-win')) { closeDialog(); showSettings('General'); } }),
         box('light', 'Light mode for slower computers', 'Uses still emotes and keeps fewer old messages.')],
+      ['Stream info', text('Rest your mouse on the bar with the channel name, right below the tabs, to see this about a live stream. Works for Twitch and Kick. Twitch needs you to be signed in.'),
+        box('hoverPicture', 'Picture of the stream'), box('hoverTitle', 'Stream title'), box('hoverUptime', 'How long it has been live'), box('hoverViewers', 'Viewer count'), box('hoverCategory', 'Category'),
+        text('To hide some of these only while you stream, see Streamer Mode below.')],
       ['Chat',
         pick('pauseHover', 'Pause on mouse hover', [[0, 'Disabled'], [0.5, '0.5s'], [1, '1s'], [2, '2s'], [5, '5s'], [-1, 'Indefinite']]),
         pick('pauseKey', 'Pause while holding a key', ['None', ...modifiers()]),
@@ -197,13 +217,18 @@ sub('Message colors'), text('Untick a color to show those messages without it. I
         text('Steezorino can change by itself while a streaming program like OBS is running. Choose what changes while you stream.'),
         pick('streamerMode', 'Enable Streamer Mode', ['Disabled', 'Enabled', ['Automatic', 'Automatic (Detect streaming software)']]),
         box('streamerNoAvatars', 'Hide usercard avatars'),
-        box('streamerNoViewers', 'Hide viewer count and stream length'),
+        box('streamerNoSecrets', 'Hide private information in Settings', 'Covers your accounts, keys, lists of names and words, and folders until you click Show.'),
+        box('streamerNoTitle', 'Hide stream title'),
+        box('streamerNoUptime', 'Hide how long the stream has been live'),
+        box('streamerNoViewers', 'Hide viewer count'),
+        box('streamerNoCategory', 'Hide stream category'),
+        box('streamerNoPicture', 'Hide stream picture'),
         box('streamerNoNotes', 'Hide user notes'),
         box('streamerMute', 'Mute mention sounds'),
         box('streamerNoLive', 'Suppress Live Notifications')],
       ['AppData & Cache',
         text('Your settings and sign-ins are kept in one folder on this computer. Do not share it.'),
-        h('div', { class: 'free' }, h('button', { class: 'alt-btn', onclick: () => api.openData() }, 'Open AppData directory')),
+        h('div', { class: 'free' }, cover(() => h('button', { class: 'alt-btn', onclick: () => api.openData() }, 'Open AppData directory'))),
         text('Emotes are saved for a while so they load faster.'),
         h('div', { class: 'free' }, h('button', { class: 'alt-btn', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; await api.clearCache(); b.textContent = 'Cache cleared'; } }, 'Clear Cache'))],
       ['Sound',
@@ -225,8 +250,8 @@ sub('Message colors'), text('Untick a color to show those messages without it. I
     ];
   },
   Accounts: () => [
-    ['Accounts', text('Reading chat needs no account. Sign in to send messages and use mod tools.'), h('div', { class: 'free' }, accountsBox())],
-    ['TikTok limit', text('TikTok chat uses a free service that limits how often you can connect. If Steezorino says you reached the limit, make a free key at ', link('eulerstream.com', 'https://www.eulerstream.com'), ' and paste it here.'), h('div', { class: 'free' }, eulerRow())],
+    ['Accounts', text('Reading chat needs no account. Sign in to send messages and use mod tools.'), h('div', { class: 'free' }, cover(accountsBox))],
+    ['TikTok limit', text('TikTok chat uses a free service that limits how often you can connect. If Steezorino says you reached the limit, make a free key at ', link('eulerstream.com', 'https://www.eulerstream.com'), ' and paste it here.'), h('div', { class: 'free' }, cover(eulerRow))],
   ],
   Nicknames: () => [['Nicknames', text('Give someone a name that only you see.'), table('nicknames', [['name', 'Username', 'username'], ['nick', 'Nickname', 'nickname']], 'Add nickname', () => ({ name: '', nick: '' }))]],
   Commands: () => [
@@ -257,7 +282,7 @@ sub('Message colors'), text('Untick a color to show those messages without it. I
     lines('notifyLive', 'Channels', (x) => { const m = /^(twitch|kick)\s*:\s*@?([\w-]{1,40})$/i.exec(x); return m ? `${m[1]}:${m[2]}`.toLowerCase() : ''; }),
     box('notifySound', 'Play sound')]],
   'External tools': () => [['Streamlink', text('Streamlink plays a stream in your own video player. It is a free program you install yourself. ', link('Get streamlink', 'https://streamlink.github.io/install.html')),
-    row('Streamlink path', h('input', { type: 'text', 'aria-label': 'Streamlink path', placeholder: 'Leave empty if it is installed normally', spellcheck: false, value: S().streamlinkPath, onchange: (e) => { S().streamlinkPath = e.target.value.trim().replace(/^"|"$/g, ''); changed(); } })),
+    h('div', { class: 'free' }, h('p', {}, 'Streamlink path'), cover(() => h('input', { type: 'text', 'aria-label': 'Streamlink path', placeholder: 'Leave empty if it is installed normally', spellcheck: false, value: S().streamlinkPath, onchange: (e) => { S().streamlinkPath = e.target.value.trim().replace(/^"|"$/g, ''); changed(); } }))),
     pick('streamlinkQuality', 'Preferred quality', [['best', 'Source'], ['1080p60,1080p,best', 'Up to 1080p'], ['720p60,720p,best', 'Up to 720p'], ['480p,360p,worst', 'Low'], ['audio_only,worst', 'Audio only']])]],
   'Browser extension': () => {
     const state = h('p', { class: 'link-state', role: 'status' });
@@ -273,12 +298,12 @@ sub('Message colors'), text('Untick a color to show those messages without it. I
       steps.replaceChildren(
         h('li', {}, 'In Chrome, Edge or Brave, paste this in the address bar and press Enter', h('div', { class: 'opt' }, h('code', {}, 'chrome://extensions'), copy('chrome://extensions'))),
         h('li', {}, 'Turn on Developer mode and leave it on. In Chrome the switch is at the top right'),
-        h('li', {}, 'Click Load unpacked. In the window that opens, paste this into the Folder box, then click Select Folder', h('div', { class: 'opt' }, h('code', {}, r.folder), copy(r.folder))),
+        h('li', {}, 'Click Load unpacked. In the window that opens, paste this into the Folder box, then click Select Folder', cover(() => h('div', { class: 'opt' }, h('code', {}, r.folder), copy(r.folder)))),
         h('li', {}, 'Open a stream on Twitch or Kick. In Steezorino, make a new tab and click Watching now'));
     });
     linkShown = show;
     return [
-      ['Watching now', text('A small extension for your browser. A tab set to Watching now shows the chat of whatever Twitch or Kick stream you have open, and changes when you switch streams.'), h('div', { class: 'free' }, state)],
+      ['Watching now', text('A small extension for your browser. A tab set to Watching now shows the chat of whatever Twitch or Kick stream you have open, and changes when you switch streams.'), h('div', { class: 'free' }, cover(() => state))],
       ['Replace the site\'s chat', text('With the extension, Twitch shows Steezorino\'s chat instead of its own while Steezorino is open. To change that, click the Steezorino icon in your browser and tick or untick Replace Twitch chat or Replace Kick chat.')],
       ['Add it to your browser', h('div', { class: 'free' }, steps), text('It only sees Twitch and Kick pages, and only talks to Steezorino on this computer. It keeps itself up to date.')],
     ];
