@@ -117,8 +117,8 @@ app.whenReady().then(() => {
   const fetch = (url, opts) => net.fetch(url, { signal: AbortSignal.timeout(20_000), ...opts });
   const send = (channel, data) => {
     if (win && !win.isDestroyed()) win.webContents.send(channel, data);
-    if (channel !== 'chat' && channel !== 'live') toSettings(channel, data);
-    if (channel === 'chat' || channel === 'accounts' || channel === 'live') { dock?.push(channel, data); popups?.send(channel, data); }
+    if (channel !== 'live') toSettings(channel, data);
+    if (channel === 'accounts' || channel === 'live') { dock?.push(channel, data); popups?.send(channel, data); }
   };
   const emotes = new Emotes(fetch, emoteOff);
   accounts = new Accounts({ fetch, secrets, endpoints, openUrl, onChange: () => { send('accounts', accounts.summary()); hub?.refreshBadges(); live?.soon(); } });
@@ -127,7 +127,7 @@ app.whenReady().then(() => {
   commands = new Commands({ accounts, fetch, endpoints, recent: (key) => hub.messages(key) });
   const picker = new Picker({
     fetch, endpoints, accounts, emotes, browserJson,
-    open: () => [...hub.live.values()].filter((c) => c.platform === 'kick').map((c) => c.channel),
+    open: () => [...hub.live.values()].filter((c) => c.platform === 'kick' && hub.shown?.has(c.key)).map((c) => c.channel),
     added: () => (config.get('ui')?.kickSubs || []).filter((x) => typeof x === 'string').slice(0, 30),
   });
   hub = new Hub({
@@ -135,7 +135,11 @@ app.whenReady().then(() => {
     WebSocket: globalThis.WebSocket,
     eulerKey: () => secrets.get('euler') || '',
     tiktok: () => import(dev?.tiktok || 'tiktok-live-connector'),
-  }, (batch) => send('chat', batch));
+  }, (batch) => {
+    const mine = batch.filter((x) => !x.data?.key || hub.shown?.has(x.data.key));
+    if (mine.length) toWindows(mine);
+    dock?.push('chat', batch, true);
+  });
 
   // A Mac needs its menu bar for copy, paste and quit to work.
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }] }]) : null);
@@ -156,20 +160,29 @@ app.whenReady().then(() => {
   const calls = registerIpc(emotes, watcher, people, gotCode, picker, send);
   let toldBrowser = JSON.stringify(browserState());
   const tellBrowser = () => { const now = JSON.stringify(browserState()); if (now !== toldBrowser) { toldBrowser = now; send('browser', browserState()); } };
-  setInterval(tellBrowser, 15_000); // notices when the browser was closed
+  setInterval(() => { tellBrowser(); keepReady(); }, 15_000); // notices when the browser was closed
   dock = new Dock({
     // Several browsers may talk at once. The stream opened last counts.
-    watching: ({ platform, channel, at }) => {
+    watching: ({ platform, channel, at, open }) => {
       heard = Date.now();
       const name = platform === 'twitch' || platform === 'kick' ? normalizeChannel(platform, channel) : null;
       const when = Math.min(Number(at) || 0, Date.now());
-      if (name && when >= (watched?.at || 0)) watched = { platform, channel: name, at: when };
+      if (name && when >= (watched?.at || 0)) {
+        watched = { platform, channel: name, at: when };
+        const key = `${platform}:${name}`;
+        lately.delete(key);
+        lately.set(key, { platform, channel: name, at: Date.now() });
+        if (lately.size > 4) lately.delete(lately.keys().next().value);
+      }
+      if (Array.isArray(open)) openTabs = open.slice(0, 6).flatMap((x) => { const c = oneChat(x?.chat); return c ? [{ platform: c.platform, channel: c.channel, replaced: x.replaced === true }] : []; });
       tellBrowser();
+      keepReady();
     },
     dir, config, port: dev?.dockPort, ui: path.dirname(UI),
-    replay: (key) => hub.replay(key ? { keys: new Set([key]), room: 300 } : { room: 1200 }),
+    replay: (key) => hub.replay(key ? { keys: new Set([key]), room: 300 } : { keys: hub.shown || new Set(), room: 1200 }),
     extension: JSON.parse(fs.readFileSync(path.join(here, '../../extension/manifest.json'), 'utf8')).version,
     channel: oneChat,
+    state: () => ({ config: config.get('ui') || {}, streaming, live: live.all(), accounts: accounts.summary() }),
     wanted: () => applySources(),
     call: (fn, args) => {
       if (fn === 'init') {
@@ -221,8 +234,40 @@ const barColors = (o = {}) => { const ok = (c, d) => (/^#[0-9a-f]{6}$/i.test(c |
 
 // Every chat that is open anywhere stays connected, once.
 function applySources() {
-  hub.setSources([...mainSources, ...popups.sources(), ...dock.sources()]);
-  live.soon();
+  const shown = [...mainSources, ...popups.sources()];
+  // Before new chats connect, so nothing they say is given twice.
+  const news = hub.show(new Set(shown.map((s) => `${s.platform}:${s.channel}`)));
+  const before = [...hub.live.keys()].join();
+  hub.setSources([...shown, ...dock.sources(), ...ready()]);
+  if (news.length) toWindows(news);
+  if (before !== [...hub.live.keys()].join()) live.soon();
+}
+
+// Streams open in the browser, and the last few watched, stay connected without
+// being drawn. Switching to one then shows its chat at once.
+const READY_MS = 10 * 60_000;
+let openTabs = []; // streams open in the browser: { platform, channel, replaced }
+const lately = new Map(); // chat key -> { platform, channel, at }
+function ready() {
+  const follows = (config.get('ui')?.tabs || []).some((t) => t.splits?.some((s) => s.watching));
+  const most = opt().light ? 2 : 6;
+  for (const [k, v] of lately) if (Date.now() - v.at > READY_MS) lately.delete(k);
+  const open = browserState().linked ? openTabs.filter((x) => follows || x.replaced) : [];
+  const list = [...open, ...(follows ? [...lately.values()].reverse() : [])];
+  return [...new Map(list.map(({ platform, channel }) => [`${platform}:${channel}`, { platform, channel }])).values()].slice(0, most);
+}
+let readyNow = '';
+function keepReady() {
+  const now = JSON.stringify(ready());
+  if (now === readyNow || !dock || !popups) return;
+  readyNow = now;
+  applySources();
+}
+// Chat for the windows and the OBS dock: only chats that they show.
+function toWindows(batch) {
+  if (win && !win.isDestroyed()) win.webContents.send('chat', batch);
+  popups?.send('chat', batch);
+  dock?.push('chat', batch, false);
 }
 
 function createWindow() {
@@ -461,7 +506,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
   const attempt = async (fn) => { try { await fn(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } };
 
   const start = () => ({ config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin', live: live.all(), streaming });
-  handle('init', () => ({ ...start(), recent: hub.replay() }));
+  handle('init', () => ({ ...start(), recent: hub.replay({ keys: hub.shown || new Set() }) }));
   handle('config:save', (ui) => {
     if (!ui || typeof ui !== 'object') return;
     if ((ui.rev || 0) < rev) ui = { ...ui, rev, settings: config.get('ui').settings };

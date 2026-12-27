@@ -21,14 +21,26 @@ async function look() {
   return next;
 }
 
+// The streams open in this browser, latest first, so the app can have their chats
+// ready. At most six.
+async function openStreams() {
+  const [tabs, set] = await Promise.all([chrome.tabs.query({ url: ['https://www.twitch.tv/*', 'https://kick.com/*'] }), chrome.storage.local.get({ replaceTwitch: true, replaceKick: false })]);
+  const list = new Map();
+  for (const t of tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))) {
+    const c = !t.discarded && channelOf(t.url || '');
+    if (c) list.set(`${c.platform}:${c.channel}`, { chat: `${c.platform}:${c.channel}`, replaced: Boolean(c.platform === 'kick' ? set.replaceKick : set.replaceTwitch) });
+  }
+  return [...list.values()].slice(0, 6);
+}
+
 let address = null; // where the app serves its chat page
 let toldAt = 0;
 async function tell() {
-  const watching = await look();
+  const [watching, open] = await Promise.all([look(), openStreams().catch(() => [])]);
   let app = false;
   toldAt = Date.now();
   try {
-    const r = await fetch(APP, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(watching || {}) });
+    const r = await fetch(APP, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...watching, open }) });
     app = r.ok;
     const said = app ? await r.json() : {};
     address = /^http:\/\/127\.0\.0\.1:\d+\/[\w-]+\/$/.test(said.chat || '') ? said.chat : null;
@@ -40,7 +52,14 @@ async function tell() {
 }
 
 chrome.tabs.onActivated.addListener(tell);
-chrome.tabs.onUpdated.addListener((_id, change, tab) => { if (tab.active && (change.url || change.status === 'complete')) tell(); });
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (!change.url && change.status !== 'complete') return;
+  const stream = channelOf(tab.url || '');
+  // The page looks at once, instead of at its next turn.
+  if (change.url && stream) chrome.tabs.sendMessage(id, 'look').catch(() => {});
+  if (tab.active || stream) tell();
+});
+chrome.storage.onChanged.addListener((_c, area) => { if (area === 'local') tell(); });
 chrome.windows.onFocusChanged.addListener((id) => { if (id !== chrome.windows.WINDOW_ID_NONE) tell(); });
 // So the app knows soon after it is opened.
 chrome.alarms.create('tell', { periodInMinutes: 0.5 });
@@ -79,7 +98,6 @@ chrome.runtime.onStartup.addListener(tell);
 chrome.runtime.onMessage.addListener((m, from, answer) => {
   if (m === 'state') { tell().then(answer); return true; }
   if (m === 'chat') { chatFor(from.tab).then((chat) => answer({ chat }), () => answer({ chat: null })); return true; }
-  if (m === 'fold' && from.tab && from.url?.startsWith(chrome.runtime.getURL('chat.html'))) { chrome.tabs.sendMessage(from.tab.id, 'fold').catch(() => {}); return; }
   // Only the extension's own page gets the address, never a content script.
   if (m === 'address' && from.url?.startsWith(chrome.runtime.getURL('chat.html'))) { (address ? Promise.resolve() : tell()).then(() => answer(address)); return true; }
 });

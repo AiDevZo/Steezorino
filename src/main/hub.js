@@ -22,11 +22,12 @@ export class Hub {
     this.recent = new Map(); // chat key -> its latest updates, so a busy chat cannot push out a quiet one
     this.count = 0;
     this.sentAt = 0;
+    this.shown = null; // the chats that windows show; others are only kept ready
   }
 
   setSources(list) {
     const want = new Map(list.map((s) => [`${s.platform}:${s.channel}`, s]));
-    for (const [key, c] of this.live) if (!want.has(key)) { c.stop(); this.live.delete(key); this.recent.delete(key); this.push('closed', { key }); }
+    for (const [key, c] of this.live) if (!want.has(key)) { c.stop(); this.live.delete(key); this.recent.delete(key); }
     for (const [key, s] of want) {
       const Type = TYPES[s.platform];
       if (this.live.has(key) || !Type) continue;
@@ -60,7 +61,7 @@ export class Hub {
       list.push({ ...x, n: this.count++ });
       if (list.length > most * 1.5) list.splice(0, list.length - most);
     }
-    this.send(batch);
+    if (batch.length) this.send(batch);
   }
 
   // What a window or dock that opens late needs to catch up.
@@ -72,7 +73,22 @@ export class Hub {
     const all = lists.flatMap((list) => (list.length > each ? list.slice(-each) : list)).sort((a, b) => a.n - b.n);
     return [...all.map(({ type, data }) => ({ type, data: type === 'message' ? { ...data, replay: true } : data })),
       ...this.pins().filter((p) => mine(p.key)).map((data) => ({ type: 'pin', data })),
-      ...[...this.live.values()].filter((c) => c.room && mine(c.key)).map((c) => ({ type: 'room', data: { key: c.key, modes: c.room } }))];
+      ...[...this.live.values()].filter((c) => c.room && mine(c.key)).map((c) => ({ type: 'room', data: { key: c.key, modes: c.room } })),
+      ...[...this.recent.keys()].filter(mine).map((key) => ({ type: 'sorted', data: { key } }))]; // older ones may have come last
+  }
+
+  // Which chats windows show from now on. Those left are closed there. One that was
+  // kept ready is given with what it has, so it is there at once.
+  show(keys) {
+    const was = this.shown || new Set();
+    clearTimeout(this.timer);
+    this.flush();
+    this.shown = keys;
+    const gone = [...was].filter((k) => !keys.has(k));
+    const back = new Set([...keys].filter((k) => !was.has(k) && this.live.has(k)));
+    const out = gone.map((key) => ({ type: 'closed', data: { key } }));
+    if (back.size) out.push(...[...back].map((k) => this.live.get(k).last).filter(Boolean).map((data) => ({ type: 'status', data })), ...this.replay({ keys: back, room: 400 * back.size }));
+    return out;
   }
 
   statuses() { return [...this.live.values()].map((c) => c.last).filter(Boolean); }

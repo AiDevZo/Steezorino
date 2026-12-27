@@ -8,9 +8,7 @@ if (base) {
   el.src = `${base}?popup=embed&chat=${encodeURIComponent(chat)}`;
   document.body.append(el);
   addEventListener('message', (e) => {
-    if (e.source !== el.contentWindow || e.origin !== new URL(base).origin) return;
-    if (e.data === 'steezorino:fold') chrome.runtime.sendMessage('fold').catch(() => {});
-    if (e.data !== 'steezorino:own-chat') return;
+    if (e.source !== el.contentWindow || e.origin !== new URL(base).origin || e.data !== 'steezorino:own-chat') return;
     chrome.storage.local.set({ [chat.startsWith('kick:') ? 'replaceKick' : 'replaceTwitch']: false });
   });
 }

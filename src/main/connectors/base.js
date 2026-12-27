@@ -107,20 +107,29 @@ export class Connector {
   }
 
   // Shows what was said before we joined, then what came in while that loaded.
-  // load() lists messages, oldest first. A slow answer is not waited for.
+  // load() lists messages, oldest first. New ones are not held up for long: when the
+  // answer is slow they go first, and the older ones take their place above them.
   async before(load) {
     if (this.waiting || this.stopped) return;
-    this.waiting = [];
-    let late;
-    const list = await Promise.race([load().catch(() => []), new Promise((r) => { late = setTimeout(() => r([]), 4000); })]);
+    const mine = this.waiting = [];
+    const release = () => {
+      if (this.waiting !== mine) return;
+      this.waiting = null;
+      for (const x of mine.splice(0)) if (x.m) this.message(x.m); else this.remove(x.what);
+    };
+    const late = setTimeout(release, 1000);
+    const list = await load().catch(() => []);
     clearTimeout(late);
-    const held = this.waiting;
-    this.waiting = null;
     if (this.stopped) return;
+    // Older ones go in front of any that are still held.
+    if (this.waiting === mine) this.waiting = null;
+    const held = this.waiting ? null : mine.splice(0);
     for (const m of list || []) this.message({ ...m, history: true });
     if (list?.length) this.emit('sorted', { key: this.key });
-    for (const x of held) if (x.m) this.message(x.m); else this.remove(x.what);
+    for (const x of held || []) if (x.m) this.message(x.m); else this.remove(x.what);
   }
+  // Emote lists that take long are not waited for.
+  soon(ready) { let t; return Promise.race([ready, new Promise((r) => { t = setTimeout(r, 1200); })]).finally(() => clearTimeout(t)); }
   // A plain line in the chat, like "tfue is live!"
   info(text, who = '') { this.message({ id: null, kind: 'info', text, who, user: { id: null, name: '', roles: [] }, parts: [] }); }
 

@@ -533,3 +533,6 @@ dialog.wide .found { max-height: none; height: calc(100% - 90px); }
 .covered { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px dashed var(--edge); border-radius: 6px; color: var(--dim); }
 
 .tab .watch-tag { margin: 0 1px 0 -4px; } .tab .watch-tag .line-icon { width: 14px; height: 14px; }
+
+/* Inside Twitch or Kick, the site's fold-away arrow has the corner to itself. */
+.embed .head { height: 40px; padding-left: 48px; }

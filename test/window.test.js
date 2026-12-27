@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { tidy, place, order, neighbour } from '../src/ui/layout.js';
 import { formatTime, uptime, HOTKEYS, comboOf, goodCombo, compileFilter, parseLengths, shortLength } from '../src/ui/format.js';
 import { kickLive, hasStreaming } from '../src/main/live.js';
-import { kickModes } from '../src/main/connectors/kick.js';
+import { kickModes, KickConnector } from '../src/main/connectors/kick.js';
 import { twitchModes } from '../src/main/connectors/twitch.js';
-import { shortTime, pacer } from '../src/main/connectors/base.js';
+import { Connector, shortTime, pacer } from '../src/main/connectors/base.js';
 import { Hub } from '../src/main/hub.js';
 import { Dock, EXTENSION } from '../src/main/dock.js';
 import { channelOf } from '../extension/where.js';
@@ -89,10 +89,10 @@ test('a busy chat does not push out a quiet one, and order stays', () => {
   clearTimeout(hub.timer);
   assert.equal(hub.messages('a').length, 5);
   assert.ok(hub.messages('b').length <= 900);
-  const all = hub.replay();
+  const all = hub.replay().filter((x) => x.type === 'message');
   assert.equal(all.filter((x) => x.data.key === 'a').length, 5);
   assert.equal(all.at(-1).data.id, 'b5999');
-  assert.ok(hub.replay({ room: 100 }).length <= 100);
+  assert.ok(hub.replay({ room: 100 }).filter((x) => x.type === 'message').length <= 100);
   assert.deepEqual([...new Set(hub.replay({ keys: new Set(['a']) }).map((x) => x.data.key))], ['a']);
 });
 test('the browser extension knows a channel page from any other page', () => {
@@ -133,4 +133,48 @@ test('only the extension itself may say what is watched', async () => {
 test('a live Kick channel has its picture, and only from its own number', () => {
   assert.equal(kickLive({ is_live: true, channel_id: 668, session_title: 'x' }).picture, 'https://web.kick.com/api/v1/channels/668/thumbnail.jpeg?height=360');
   assert.equal(kickLive({ is_live: true, channel_id: '1/../x' }).picture, '');
+});
+
+test('a chat kept ready is handed over with what it has, and closed where it was', () => {
+  const sent = [];
+  const hub = new Hub({}, (b) => sent.push(...b.filter((x) => hub.shown.has(x.data.key))));
+  for (const k of ['a', 'b']) hub.live.set(k, { key: k, stop() {}, last: { key: k, state: 'connected' } });
+  assert.deepEqual(hub.show(new Set(['a'])).map((x) => x.type), ['status', 'sorted'].slice(0, 1));
+  hub.push('message', { key: 'b', id: 'b1', ts: 1 });
+  hub.push('message', { key: 'a', id: 'a1', ts: 1 });
+  const news = hub.show(new Set(['b']));
+  assert.deepEqual(sent.map((x) => x.data.id), ['a1']); // the one not shown stayed out
+  assert.deepEqual(news.map((x) => x.type), ['closed', 'status', 'message', 'sorted']);
+  assert.equal(news[2].data.replay, true);
+  assert.deepEqual(hub.show(new Set(['b'])), []);
+  clearTimeout(hub.timer);
+});
+test('new messages are not held up by a slow list of older ones', async () => {
+  const out = [];
+  const c = new Connector('twitch', 'x', {}, (type, d) => out.push(d.text || type));
+  const say = (text) => c.message({ id: text, text, user: { name: 'u' } });
+  let give;
+  const done = c.before(() => new Promise((r) => { give = r; }));
+  say('new');
+  assert.deepEqual(out, []);
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.deepEqual(out, ['new']);
+  give([{ id: 'old', text: 'old', user: { name: 'u' } }, { id: 'new', text: 'new', user: { name: 'u' } }]);
+  await done;
+  assert.deepEqual(out, ['new', 'old', 'sorted']); // once each, and put in order
+});
+
+test('a Kick sub celebration shows as one, however its details are written', () => {
+  const k = new KickConnector('kick', 'x', { emotes: { apply: (_p, _r, parts) => parts } }, () => {});
+  const about = { celebration: { id: 'chceleb_1', type: 'subscription_renewed', total_months: 6, created_at: '2026-12-27T01:34:53+00:00' } };
+  const d = { id: 'c1', content: '🎉', type: 'celebration', created_at: '2026-12-27T01:34:53Z', sender: { id: 2, slug: 'asap-bandz', username: 'asap_bandz', identity: { color: '#FFC466', badges: [{ type: 'subscriber', text: 'Subscriber', count: 6 }], badges_v2: [] } } };
+  for (const metadata of [about, JSON.stringify(about)]) {
+    const m = k.toMessage({ ...d, metadata });
+    assert.equal(m.kind, 'event');
+    assert.equal(m.eventType, 'sub');
+    assert.equal(m.eventText, 'asap_bandz celebrates their subscription for 6 months!');
+    assert.equal(m.parts.length, 1);
+  }
+  assert.equal(k.toMessage({ ...d, type: 'message', metadata: '{"message_ref":"a"}' }).kind, undefined);
+  assert.equal(k.toMessage({ ...d, metadata: 'not json' }).kind, undefined);
 });

@@ -8,12 +8,13 @@ const FALLBACK = { key: '34bf7a0ff419a2a775b9', cluster: 'us2' };
 export class KickConnector extends Connector {
   async connect(me) {
     this.status('connecting');
+    const address = this.socketUrl(); // asked for at the same time
     const info = await this.lookup(me);
     if (this.old(me) || !info) return;
     this.meta = info;
     if (this.modesNow) this.setRoom(this.modesNow);
     this.ctx.emotes.loadKick(info.userId);
-    const url = await this.socketUrl();
+    const url = await address;
     if (this.old(me)) return;
     let lastSeen = Date.now();
     this.sock = openSocket(this.ctx, url, {
@@ -33,16 +34,18 @@ export class KickConnector extends Connector {
     this.sock = null;
   }
 
-  // Kick changes its connection key from time to time, so ask for the current
-  // one on every connect. The last good answer covers a failed request.
+  // Kick changes its connection key from time to time, so it is asked for again
+  // after ten minutes or a failed connection. The last good answer covers a failed request.
   async socketUrl() {
-    let found = null;
-    try {
+    const recent = this.ctx.kickKey;
+    let found = recent && !this.attempt && Date.now() - recent.at < 600_000 ? recent.found : null;
+    if (!found) try {
       const res = await this.ctx.fetch(`${this.ctx.endpoints.kickRealtime}/api/v1/realtime/connection`, {
         method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ client: { id: crypto.randomUUID(), type: 'web' }, capabilities: { accepted_providers: [{ provider: 'pusher' }] } }),
       });
       if (res.ok) found = readKey(await res.json());
+      if (found) this.ctx.kickKey = { found, at: Date.now() };
     } catch {}
     if (this.stopped) return null;
     if (found) this.ctx.cache.set('kick-key', found);
@@ -51,8 +54,26 @@ export class KickConnector extends Connector {
   }
 
   // Kick needs a room number. It is remembered in case a later lookup fails.
+  // One that was open before connects with the number it had, and is looked up
+  // meanwhile.
   async lookup(me) {
     const saved = this.ctx.cache.get(`kick:${this.channel}`);
+    if (saved?.chatroomId && saved.channelId && !this.attempt) { this.check(me, saved); return saved; }
+    return this.find(me, saved);
+  }
+  async check(me, saved) {
+    try {
+      const now = await this.find(me, saved);
+      if (this.old(me)) return;
+      if (!now) { this.turn = {}; return this.cleanup(); } // gone, and said so
+      if (now === saved) return;
+      const moved = now.chatroomId !== saved.chatroomId || now.channelId !== saved.channelId;
+      this.meta = now;
+      if (this.modesNow) this.setRoom(this.modesNow);
+      if (moved) this.reconnectNow();
+    } catch {} // the chat itself still works
+  }
+  async find(me, saved) {
     const url = `${this.ctx.endpoints.kickSite}/api/v2/channels/${encodeURIComponent(this.channel)}`;
     const res = await this.ctx.fetch(url, { headers: { accept: 'application/json' } }).catch((e) => { if (saved) return null; throw e; });
     if (this.old(me)) return null;
@@ -78,11 +99,12 @@ export class KickConnector extends Connector {
 
   // Pins arrive live. This also catches the one set before we joined, and any
   // that were missed.
-  async lookForPin() {
+  async lookForPin(ready) {
     try {
       const res = await this.ctx.fetch(`${this.ctx.endpoints.kickSite}/api/v2/channels/${this.meta.channelId}/messages`, { headers: { accept: 'application/json' } });
       if (!res.ok) return;
       const body = await res.json();
+      await ready; // so the emotes show
       const first = !this.joined;
       const list = this.fillGap(body?.data?.messages);
       if (body?.data && 'pinned_message' in body.data) this.showPin(body.data.pinned_message);
@@ -138,7 +160,7 @@ export class KickConnector extends Connector {
       clearInterval(this.pins);
       this.pins = setInterval(() => this.lookForPin(), 60_000);
       // The first list is what was said before we joined. Later ones fill gaps.
-      return this.joined ? this.lookForPin() : this.before(async () => { await this.ctx.emotes.loadKick(this.meta.userId); return this.lookForPin(); });
+      return this.joined ? this.lookForPin() : this.before(() => this.lookForPin(this.soon(this.ctx.emotes.loadKick(this.meta.userId))));
     }
     if (name === 'pusher:ping') return this.sock.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
     if (name === 'pusher:error') { if (!d?.code || d.code >= 4000) this.retry(d?.message || 'Kick refused the connection'); return; }
@@ -185,6 +207,10 @@ export class KickConnector extends Connector {
 
   toMessage(d) {
     const s = d.sender || {};
+    const about = typeof d.metadata === 'string' ? parse(d.metadata) : d.metadata;
+    // "name celebrates their subscription for 6 months!", with what they wrote.
+    const party = d.type === 'celebration' && /^subscription/.test(about?.celebration?.type || '') ? about.celebration : null;
+    const months = Number(party?.total_months) || 0;
     const types = (s.identity?.badges || []).map((b) => b.type).concat((s.identity?.badges_v2 || []).map((b) => b.name));
     const roles = [];
     if (types.includes('broadcaster')) roles.push('host');
@@ -194,11 +220,12 @@ export class KickConnector extends Connector {
     if (types.includes('verified')) roles.push('verified');
     return {
       id: `ki-${d.id}`,
+      ...(party ? { kind: 'event', eventType: 'sub', eventText: `${s.username} celebrates their subscription${months ? ` for ${months} month${months === 1 ? '' : 's'}` : ''}!` } : {}),
       ts: Date.parse(d.created_at) || Date.now(),
       user: { id: String(s.id), name: s.username, login: s.slug || s.username, color: s.identity?.color || null, roles, badges: kickBadges(s.identity, this.meta.subBadges),
         months: s.identity?.badges?.find((b) => b.type === 'subscriber')?.count || null },
-      reply: d.type === 'reply' && d.metadata?.original_sender
-        ? { name: d.metadata.original_sender.username, text: kickPlain(d.metadata.original_message?.content || '') } : null,
+      reply: d.type === 'reply' && about?.original_sender
+        ? { name: about.original_sender.username, text: kickPlain(about.original_message?.content || '') } : null,
       parts: this.ctx.emotes.apply('kick', this.meta.userId, kickParts(d.content || '')),
     };
   }

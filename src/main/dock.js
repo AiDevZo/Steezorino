@@ -18,8 +18,8 @@ export const EXTENSION = 'chrome-extension://bfadbbhajndglgjmfblggnnjajcfclob';
 const BEHIND = 4_000_000; // unread bytes after which a stuck dock is dropped; it reloads by itself
 
 export class Dock {
-  constructor({ dir, ui, config, port = 37146, call, replay, watching, extension, channel, wanted }) {
-    Object.assign(this, { ui, config, port, call, replay, watching, extension, channel, onWanted: wanted });
+  constructor({ dir, ui, config, port = 37146, call, replay, watching, extension, channel, wanted, state }) {
+    Object.assign(this, { ui, config, port, call, replay, watching, extension, channel, onWanted: wanted, state });
     this.dir = dir;
     this.clients = new Map(); // connection -> the one chat it shows, or null for all
     if (!/^[\w-]{32}$/.test(config.get('dockKey') || '') || !/^[a-f0-9]{16}$/.test(config.get('dockId') || '')) this.newAddress();
@@ -60,10 +60,12 @@ export class Dock {
   origin() { return `http://127.0.0.1:${this.port}`; }
   info() { return { url: pathToFileURL(this.file).href, error: this.error }; }
 
-  push(name, data) {
+  // inSite: only to chats inside a site (true), or only to the others (false).
+  push(name, data, inSite) {
     if (!this.clients.size) return;
     let text = null;
     for (const [r, only] of this.clients) {
+      if (inSite !== undefined && inSite !== Boolean(only)) continue;
       if (r.writableLength > BEHIND) { r.destroy(); continue; }
       // A chat inside a site gets its own channel only.
       const mine = only && name === 'chat' ? data.filter((x) => x.data.key === only.key) : data;
@@ -86,7 +88,7 @@ export class Dock {
     if (q.method === 'OPTIONS') return end(204);
     if (q.method !== 'POST' || !/^application\/json\b/.test(q.headers['content-type'] || '')) return end(405);
     let body = '';
-    for await (const part of q) { body += part; if (body.length > 1000) return end(413); }
+    for await (const part of q) { body += part; if (body.length > 2000) return end(413); }
     let said;
     try { said = JSON.parse(body); } catch { return end(400); }
     this.watching?.(said && typeof said === 'object' ? said : {});
@@ -118,6 +120,8 @@ export class Dock {
       const only = asks.has('chat') ? this.channel(asks.get('chat')) : null;
       if (asks.has('chat') && !only) return refuse(400);
       r.writeHead(200, { ...head, 'Content-Type': 'text/event-stream' });
+      // One that was hidden missed changes too, like Streamer Mode going on.
+      if (asks.has('again')) for (const [k, v] of Object.entries(this.state?.() || {})) r.write(frame(k, v));
       r.write(frame('chat', this.replay(only?.key)));
       this.clients.set(r, only);
       if (only) this.onWanted();

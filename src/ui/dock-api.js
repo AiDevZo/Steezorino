@@ -14,17 +14,30 @@
 
   const chat = new URLSearchParams(location.search).get('chat'); // set inside a site: only this chat
   let feed;
+  let ended = false;
+  const wanted = []; // [event, what to do]
+  function open(again) {
+    let lost = false;
+    feed = new EventSource(chat ? `events?chat=${encodeURIComponent(chat)}${again ? '&again=1' : ''}` : 'events');
+    // A reset address is over for good, so this page says so and stops trying.
+    feed.addEventListener('reset', () => { ended = true; feed.close(); document.body.className = 'dock ended'; });
+    feed.onerror = () => { lost = true; document.body.classList.add('lost'); };
+    feed.onopen = () => { if (lost) location.reload(); };
+    for (const [name, fn] of wanted) feed.addEventListener(name, fn);
+  }
   const on = (name) => (fn) => {
-    if (!feed) {
-      let lost = false;
-      feed = new EventSource(chat ? `events?chat=${encodeURIComponent(chat)}` : 'events');
-      // A reset address is over for good, so this page says so and stops trying.
-      feed.addEventListener('reset', () => { feed.close(); document.body.className = 'dock ended'; });
-      feed.onerror = () => { lost = true; document.body.classList.add('lost'); };
-      feed.onopen = () => { if (lost) location.reload(); };
-    }
-    feed.addEventListener(name, (e) => fn(JSON.parse(e.data)));
+    const hear = (e) => fn(JSON.parse(e.data));
+    wanted.push([name, hear]);
+    if (feed) feed.addEventListener(name, hear); else open();
   };
+  // A browser allows only six open lines, and a chat nobody sees needs none. The
+  // app keeps the chat connected and gives what was missed when it is seen again.
+  if (chat) {
+    let wait;
+    const rest = () => { clearTimeout(wait); if (document.hidden) wait = setTimeout(() => { if (feed && !ended && document.hidden) { feed.close(); feed = null; } }, 5000); else if (!feed && !ended && wanted.length) open(true); };
+    document.addEventListener('visibilitychange', rest);
+    rest();
+  }
 
   window.api = {
     dock: true,

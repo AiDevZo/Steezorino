@@ -6,6 +6,8 @@ export class TwitchConnector extends Connector {
     this.status('connecting');
     let lastSeen = Date.now();
     this.joined = false;
+    const past = this.ctx.history?.() ? this.past() : null; // asked for while connecting
+    past?.catch(() => {});
     this.sock = openSocket(this.ctx, this.ctx.endpoints.twitchIrc, {
       onOpen: () => {
         this.sock.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
@@ -14,7 +16,7 @@ export class TwitchConnector extends Connector {
       },
       onText: (text) => {
         lastSeen = Date.now();
-        for (const line of text.split('\r\n')) if (line) try { this.handle(parseIrc(line)); } catch (e) { console.error('Skipped a Twitch message:', e.message); }
+        for (const line of text.split('\r\n')) if (line) try { this.handle(parseIrc(line), past); } catch (e) { console.error('Skipped a Twitch message:', e.message); }
       },
       onClose: () => this.retry('Lost the connection to Twitch'),
     });
@@ -58,7 +60,7 @@ export class TwitchConnector extends Connector {
     look();
   }
 
-  handle(m) {
+  handle(m, past) {
     const t = m.tags;
     switch (m.command) {
       case 'PING': this.sock.send(`PONG :${m.text}`); break;
@@ -71,7 +73,7 @@ export class TwitchConnector extends Connector {
         this.connected();
         {
           const ready = Promise.all([this.ctx.emotes.loadTwitch(t['room-id']), this.ctx.badges.loadTwitch(t['room-id'])]);
-          if (this.ctx.history?.()) this.before(async () => { const [list] = await Promise.all([this.older(), ready]); return list; });
+          if (past) this.before(() => this.older(past, this.soon(ready)));
         }
         this.watchPin();
         break;
@@ -102,10 +104,14 @@ export class TwitchConnector extends Connector {
   }
 
   // The last messages from before we joined, from the service Chatterino uses.
-  async older() {
+  async past() {
     const r = await this.ctx.fetch(`${this.ctx.endpoints.recent}/api/v2/recent-messages/${encodeURIComponent(this.channel)}?limit=100&redacted_messages=omit&hide_moderation_messages=true`);
     if (!r.ok) return [];
-    return ((await r.json()).messages || []).flatMap((line) => {
+    return (await r.json()).messages || [];
+  }
+  async older(past, ready) {
+    const [lines] = await Promise.all([past, ready]); // so their emotes show
+    return lines.flatMap((line) => {
       try {
         const m = parseIrc(String(line));
         if (m.command !== 'PRIVMSG' && m.command !== 'USERNOTICE') return [];

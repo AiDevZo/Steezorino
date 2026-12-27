@@ -146,6 +146,7 @@ async function init() {
   version = got.version;
   document.body.classList.toggle('mac', Boolean(mac));
   hasEulerKey = got.hasEulerKey;
+  if (popup === 'embed') document.body.classList.add('embed');
   if (dock) { document.body.classList.add('dock'); api.onConfig(follow); }
   if (popup) drawFrame(got);
   api.onSettings?.(({ settings, rev }) => {
@@ -325,13 +326,20 @@ window.addEventListener('online', () => api.wake?.());
 function onBatch(batch) {
   const fresh = [];
   const sort = new Set(); // chats that got older messages
+  const have = new Map(); // chat key -> what it already shows, when a chat is given again
+  const again = (m) => {
+    if (!have.has(m.key)) have.set(m.key, new Set((history.get(m.key) || []).map((x) => x.id)));
+    const ids = have.get(m.key);
+    if (!m.id) return false;
+    return ids.has(m.id) || !ids.add(m.id);
+  };
   for (const { type, data } of batch) {
     if (type === 'status') {
       status.set(data.key, data);
       statusTold.set(data.key, statusTurn);
       views.forEach((v) => v.has?.(data.key) && v.drawStatus());
     } else if (type === 'message') {
-      if (isIgnored(data)) continue;
+      if (isIgnored(data) || ((data.replay || data.history) && again(data))) continue;
       data.hl = isHighlight(data);
       const list = history.get(data.key) || [];
       if (!history.has(data.key)) history.set(data.key, list);
@@ -567,7 +575,8 @@ function showStream(head) {
       was = now;
       el.classList.toggle('many', list.length > 1);
       el.replaceChildren(...list.map(([src, f]) => {
-        const shot = f.picture ? h('img', { alt: '', src: `${f.picture}${f.picture.includes('?') ? '&' : '?'}t=${Math.floor(Date.now() / 300_000)}` }) : '';
+        const shot = f.picture ? h('img', { alt: '', // Kick turns away an address with anything extra in it, and renews its own.
+          src: f.picture.includes('?') ? f.picture : `${f.picture}?t=${Math.floor(Date.now() / 300_000)}` }) : '';
         if (shot) { shot.addEventListener('error', () => { shot.remove(); place(); }); shot.addEventListener('load', place); }
         const time = f.uptime ? `Live for ${f.uptime}${f.viewers ? ` with ${f.viewers}` : ''}` : f.viewers;
         return h('div', { class: 'one' }, shot, list.length > 1 ? h('div', { class: 'whose' }, platformMark(src, ''), label(src)) : '', f.title ? h('b', {}, f.title) : '', f.category ? h('div', { class: 'dim' }, f.category) : '', time ? h('div', { class: 'dim' }, time) : '');
@@ -1382,7 +1391,6 @@ class SplitView {
       mine && ['Watching now', () => followBrowser(s, !s.watching), { check: Boolean(s.watching) }],
       mine && ['Close', () => this.close(), { key: 'closeSplit' }],
       popup && popup !== 'embed' && ['Close', () => api.popupClose()],
-      popup === 'embed' && s.sources[0].platform === 'twitch' && ['Collapse chat', () => window.parent.postMessage('steezorino:fold', '*')],
       popup === 'embed' && [`Show ${PLATFORMS[s.sources[0].platform].name}'s own chat`, () => window.parent.postMessage('steezorino:own-chat', '*')],
       '-',
       mine && ['Popup', () => this.popOut(false), { key: 'popup' }],
