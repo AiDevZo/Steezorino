@@ -1382,6 +1382,7 @@ class SplitView {
       mine && ['Watching now', () => followBrowser(s, !s.watching), { check: Boolean(s.watching) }],
       mine && ['Close', () => this.close(), { key: 'closeSplit' }],
       popup && popup !== 'embed' && ['Close', () => api.popupClose()],
+      popup === 'embed' && s.sources[0].platform === 'twitch' && ['Collapse chat', () => window.parent.postMessage('steezorino:fold', '*')],
       popup === 'embed' && [`Show ${PLATFORMS[s.sources[0].platform].name}'s own chat`, () => window.parent.postMessage('steezorino:own-chat', '*')],
       '-',
       mine && ['Popup', () => this.popOut(false), { key: 'popup' }],

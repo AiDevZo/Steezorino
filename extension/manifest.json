@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Steezorino",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Shows the chat of the Twitch or Kick stream you are watching in the Steezorino app, and can put it in place of the site's own chat.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1C3zVnsmumbKMpQrut+iFhmwzuITS6hzYyRact458UYxhrWN0qVr2yO/yvFZ8Pas8HeEA3CbOn6Bl7aTQthENIqMi2MQqgq4FQcjMJljBKKfur/MUPyR/Sq096cSZiRLaLjXiH9iWlEypHuY6AaAAnWBfd/fnhAwk6kz3O1agpsB2QUiowGCoL773ujDEj0Xdgb4I2FKPZAPVcvkpQyToL5G2vbopLuRL52YMS8Bs6PLhvfkvDHuvWZGu2KPfYwRt+VaIAq9K9hCGN+rOaEGP+k8+NVAdsXw1lwbntu6WEExd4N4Qf1U5viozd5LWMa0YpF5LCDHs0CFCWj5/VSP1wIDAQAB",
   "minimum_chrome_version": "116",

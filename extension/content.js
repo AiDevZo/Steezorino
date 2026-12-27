@@ -46,6 +46,7 @@
     const gone = frame && !frame.isConnected;
     if (location.href !== last || gone || (++n % 4 === 0 && !document.hidden)) { last = location.href; check(); }
   }, 1000);
+  chrome.runtime.onMessage.addListener((m) => { if (m === 'fold' && frame) document.querySelector('.right-column__toggle-visibility button')?.click(); });
   chrome.storage.onChanged.addListener(check);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
   check();

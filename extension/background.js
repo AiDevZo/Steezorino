@@ -79,6 +79,7 @@ chrome.runtime.onStartup.addListener(tell);
 chrome.runtime.onMessage.addListener((m, from, answer) => {
   if (m === 'state') { tell().then(answer); return true; }
   if (m === 'chat') { chatFor(from.tab).then((chat) => answer({ chat }), () => answer({ chat: null })); return true; }
+  if (m === 'fold' && from.tab && from.url?.startsWith(chrome.runtime.getURL('chat.html'))) { chrome.tabs.sendMessage(from.tab.id, 'fold').catch(() => {}); return; }
   // Only the extension's own page gets the address, never a content script.
   if (m === 'address' && from.url?.startsWith(chrome.runtime.getURL('chat.html'))) { (address ? Promise.resolve() : tell()).then(() => answer(address)); return true; }
 });
