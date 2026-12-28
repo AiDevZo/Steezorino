@@ -178,3 +178,12 @@ test('a Kick sub celebration shows as one, however its details are written', () 
   assert.equal(k.toMessage({ ...d, type: 'message', metadata: '{"message_ref":"a"}' }).kind, undefined);
   assert.equal(k.toMessage({ ...d, metadata: 'not json' }).kind, undefined);
 });
+test('a chat that opens with the app starts empty, a later one does not', async () => {
+  for (const [emptyStart, late, want] of [[true, false, ['new']], [false, false, ['old', 'new']], [true, true, ['old', 'new']]]) {
+    const got = [];
+    const c = new Connector('kick', 'a', { emptyStart: () => emptyStart }, (type, d) => type === 'message' && got.push(d.id));
+    c.opened = late ? 0 : 1000;
+    await c.before(async () => [{ id: 'old', ts: 900, user: { name: 'x' } }, { id: 'new', ts: 1100, user: { name: 'x' } }]);
+    assert.deepEqual(got, want);
+  }
+});

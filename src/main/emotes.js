@@ -8,6 +8,7 @@ export class Emotes {
     this.twitchGlobal = new Map(); // BTTV + FFZ, Twitch only
     this.rooms = new Map();
     this.loading = new Map();
+    this.at = new Map(); // room -> when its list was asked for
     this.fails = 0;
   }
 
@@ -49,6 +50,7 @@ export class Emotes {
   loadTwitch(id) {
     this.loadGlobals();
     return this.once(`twitch:${id}`, async () => {
+      this.at.set(`twitch:${id}`, Date.now());
       const map = new Map();
       const done = this.swap(`twitch:${id}`, map);
       const [stv, bttv, ffz] = await Promise.all([
@@ -66,6 +68,7 @@ export class Emotes {
   loadKick(id) {
     this.loadGlobals();
     return this.once(`kick:${id}`, async () => {
+      this.at.set(`kick:${id}`, Date.now());
       const map = new Map();
       const done = this.swap(`kick:${id}`, map);
       add7tv(map, (await this.json(`https://7tv.io/v3/users/kick/${id}`))?.emote_set?.emotes);
@@ -88,6 +91,12 @@ export class Emotes {
   // Asks again, for emotes that were just added.
   reload(platform, id) {
     this.loading.delete(`${platform}:${id}`);
+    return platform === 'twitch' ? this.loadTwitch(id) : this.loadKick(id);
+  }
+
+  // The same, but only if the list is older than two minutes.
+  fresh(platform, id) {
+    if (Date.now() - (this.at.get(`${platform}:${id}`) ?? Date.now()) > 120_000) return this.reload(platform, id);
     return platform === 'twitch' ? this.loadTwitch(id) : this.loadKick(id);
   }
 

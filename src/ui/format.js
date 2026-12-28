@@ -45,7 +45,7 @@ export const HOTKEYS = [
   ['reconnect', 'Reconnect', 'Ctrl+F5'],
   ['reload', 'Reload emotes', 'F5'],
   ['modMode', 'Toggle moderation mode', ''],
-  ['clear', 'Clear messages', ''],
+  ['clear', 'Clear chat', ''],
   ['emotes', 'Emote picker', 'Ctrl+E'],
   ['settings', 'Open settings', 'Ctrl+P'],
   ['up', 'Scroll page up', 'PageUp'],

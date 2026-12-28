@@ -1,4 +1,7 @@
 ### What's new
 
-- Click a name in the OBS dock and their card opens in its own window too. It stays above OBS, and it works while Steezorino is minimized or in the tray
-- Prefer the card inside the dock? Untick Settings, General, Interface, Open user cards in their own window
+- Emotes you type now work on both Twitch and Kick. If your channel has the same emote on each under a different name, each chat gets its own
+- If one of the two does not have an emote, Steezorino tells you
+- New **Clear chat** button at the top. It empties the chat in Steezorino only, and what you cleared stays away when you reopen the app
+- Steezorino starts with an empty chat. To see older messages again, untick Settings, General, Advanced, Start with an empty chat
+- Emotes you add on 7TV show up in the tray without a restart

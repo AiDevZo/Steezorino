@@ -62,7 +62,7 @@ const defaults = {
   headUptime: false, headViewers: false, headCategory: false, headTitle: false, badgesOff: [], readable: true, comma: true, boldNames: true, colorNames: true, linksDouble: false,
   // The other pages
   nicknames: [], commands: [], filters: [], hotkeys: {}, timeouts: [1, 10, 60, 1440, 10080], notifyLive: [], notifySound: false,
-  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, cardWindow: true, autoUpdate: true, colorsOff: [], highlightsTab: false, history: false, historyAsked: false,
+  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, cardWindow: true, autoUpdate: true, colorsOff: [], highlightsTab: false, history: false, historyAsked: false, emptyStart: true,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 // Saved settings over the defaults. A setting damaged by hand goes back to its default.
@@ -93,6 +93,7 @@ let onAir = {};             // source key -> { live, viewers, title, category, s
 let streaming = false;      // a streaming program is running
 const rooms = new Map();    // source key -> { slow, until }: when the user may write again
 const sentAt = new Map();   // source key -> when the user last wrote
+const wordsTold = new Set(); // emotes the user was told do not work somewhere
 const cleared = new Map();  // split id -> messages the user cleared there
 const drafts = new Map();   // split id -> text not sent yet
 const streamer = () => S().streamerMode === 'Enabled' || (S().streamerMode === 'Automatic' && streaming);
@@ -1062,7 +1063,7 @@ function askHistory() {
   const old = $('#ask');
   if (!wanted) return old?.remove();
   if (old) return;
-  const answer = (yes) => { S().historyAsked = true; S().history = yes; save(); $('#ask')?.remove(); if (yes) for (const k of status.keys()) if (k.startsWith('twitch:')) api.reconnect(k); };
+  const answer = (yes) => { S().historyAsked = true; S().history = yes; if (yes) S().emptyStart = false; save(); $('#ask')?.remove(); if (yes) for (const k of status.keys()) if (k.startsWith('twitch:')) api.reconnect(k); };
   $('#mid').before(h('div', { id: 'ask', role: 'region', 'aria-label': 'Older messages' }, h('span', { class: 'grow' }, 'Show older messages when you open a Twitch chat? They come from a free service by another developer, which sees which channels you open. ', h('button', { class: 'link', onclick: () => api.open('https://recent-messages.robotty.de') }, 'About it')),
     h('button', { class: 'main', onclick: () => answer(true) }, 'Yes'), h('button', { class: 'alt-btn', onclick: () => answer(false) }, 'No')));
 }
@@ -1274,7 +1275,7 @@ class SplitView {
   }
   visible(m) {
     return this.has(m.key) && !this.s.hidden.includes(m.key) && (S().events || m.kind !== 'event')
-      && !cleared.get(this.s.id)?.has(m) && this.passes(m) && (!this.query || `${m.user.name} ${m.eventText || ''} ${plain(m)}`.toLowerCase().includes(this.query));
+      && !cleared.get(this.s.id)?.has(m) && !((m.history || m.replay) && m.ts <= this.s.clearedAt) && this.passes(m) && (!this.query || `${m.user.name} ${m.eventText || ''} ${plain(m)}`.toLowerCase().includes(this.query));
   }
 
   close() {
@@ -1432,7 +1433,7 @@ class SplitView {
         mine && tick('Notify when live', 'notifyLive', main),
         mine && tick('Mute highlight sounds', 'muted', s.sources),
         '-',
-        ['Clear messages', () => this.clear(), { key: 'clear' }],
+        ['Clear chat', () => this.clear(), { key: 'clear' }],
       ] }],
     ]);
   }
@@ -1459,6 +1460,9 @@ class SplitView {
     const gone = cleared.get(this.s.id) || new WeakSet();
     for (const x of this.s.sources) for (const m of history.get(keyOf(x)) || []) gone.add(m);
     cleared.set(this.s.id, gone);
+    // What was cleared stays away when the app is opened again.
+    this.s.clearedAt = Date.now();
+    save();
     this.refill();
   }
 
@@ -1906,9 +1910,15 @@ class SplitView {
         return;
       }
       this.dropReply();
-      const res = await Promise.all(to.map((x) => api.send(keyOf(x), text, x.platform === 'kick' ? this.picked : undefined, reply?.id.slice(3)).catch(() => ({ ok: false, error: 'It did not go through. Try again.' }))));
+      const res = await Promise.all(to.map((x) => api.send(keyOf(x), text, this.picked, reply?.id.slice(3)).catch(() => ({ ok: false, error: 'It did not go through. Try again.' }))));
       res.forEach((r, i) => {
         if (!r.ok) return this.say(`${PLATFORMS[to[i].platform].name} did not send "${text}": ${r.error}`);
+        for (const n of r.missed || []) {
+          const k = `${to[i].platform} ${n}`;
+          if (wordsTold.has(k)) continue; // once is enough
+          wordsTold.add(k);
+          this.say(`${PLATFORMS[to[i].platform].name} has no "${n}" emote you can use, so it shows as a word there. Add it to your 7TV set to use it on both.`);
+        }
         sentAt.set(keyOf(to[i]), Date.now());
         mayMod({ platform: to[i].platform, key: keyOf(to[i]) }); // mods do not have to wait
       });
@@ -2105,7 +2115,7 @@ class Tray {
     if (note('failed')) out.push(say(`${SITE[note('failed').site]} did not send its emote list. Close this and open it again to retry.`));
     // A platform's own emotes are only words on the other one.
     const to = this.v.s.sources.filter((x) => accounts[x.platform]?.name && !(this.v.s.noSend || []).includes(keyOf(x))).map((x) => x.platform);
-    if (to.includes('twitch') && to.includes('kick') && groups.some((g) => (g.site === 'twitch' || g.site === 'kick') && g.items.length)) out.push(say('Twitch emotes show up as words on Kick, and Kick emotes as words on Twitch.'));
+    if (to.includes('twitch') && to.includes('kick') && groups.some((g) => (g.site === 'twitch' || g.site === 'kick') && g.items.length)) out.push(say('One that Twitch and Kick both have works on both. One that only one of them has is a word on the other.'));
     if (!out.length && !groups.some((g) => g.items.length) && on !== 'emojis') out.push(say(on === 'subs' ? 'No sub emotes here yet.' : this.from.length ? 'No emotes here right now.' : 'Emotes work in Twitch and Kick chats.'));
     return out;
   }
@@ -2900,6 +2910,7 @@ $('#update').onclick = () => api.installUpdate();
 addTabBtn.onclick = addTab;
 $('#add-split').onclick = () => addSplit();
 $('#clip').onclick = clipThat;
+$('#clear').onclick = () => theView()?.clear?.();
 $('#who').onclick = () => showSettings('Accounts');
 {
   const el = svg('svg', { viewBox: '0 0 16 16', class: 'line-icon', 'aria-hidden': 'true' });

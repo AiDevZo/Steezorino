@@ -7,16 +7,81 @@ const soon = (p, ms) => Promise.race([Promise.resolve(p).catch(() => {}), new Pr
 // { site, tab, title, note?, items: [{ n: name, u: picture, id?: Kick's number, lock? }] }
 export class Picker {
   // open(): Kick channels in the user's tabs. added(): ones they added for their emotes.
-  constructor({ fetch, endpoints, accounts, emotes, browserJson, open = () => [], added = () => [] }) { Object.assign(this, { fetch, ep: endpoints, accounts, emotes, browserJson, open, added, known: new Map() }); }
+  constructor({ fetch, endpoints, accounts, emotes, browserJson, open = () => [], added = () => [] }) { Object.assign(this, { fetch, ep: endpoints, accounts, emotes, browserJson, open, added, known: new Map(), books: new Map(), making: new Map() }); }
 
   async list(c) {
     if (c.platform !== 'twitch' && c.platform !== 'kick') return [];
     const room = c.platform === 'twitch' ? c.meta.roomId : c.meta.userId;
     if (!room) return [];
     // The third-party sites usually finished long ago. A slow one does not hold up the tray.
-    await soon(Promise.all([this.emotes.loadGlobals(), c.platform === 'twitch' ? this.emotes.loadTwitch(room) : this.emotes.loadKick(room)]), 5000);
+    await soon(Promise.all([this.emotes.loadGlobals(), this.emotes.fresh(c.platform, room)]), 5000);
     const own = await (c.platform === 'twitch' ? this.twitch(c, room) : this.kick(c, room)).catch(() => [{ site: c.platform, tab: c.platform === 'kick' ? 'channel' : 'subs', title: c.channel, items: [], note: 'failed' }]);
     return [...this.emotes.groups(c.platform, room, c.channel), ...own].filter((g) => g.items.length || g.note || g.hint);
+  }
+
+  // Gets a message ready for one chat. An emote of this platform is made one, and
+  // an emote of the other platform becomes its twin here: "aisteezoHUH" on Kick
+  // is "aisteeHUH" on Twitch. missed: emotes that have no twin.
+  async translate(c, text, picked) {
+    const room = String((c.platform === 'twitch' ? c.meta.roomId : c.meta.userId) || '');
+    if (!room || !/\S/.test(text)) return { text, missed: [] };
+    this.emotes.fresh(c.platform, room);
+    const book = await this.words(c, room);
+    const missed = new Set();
+    const out = text.split(/(\s+)/).map((w) => {
+      if (!w.trim()) return w;
+      const tag = (e) => (c.platform === 'kick' ? `[emote:${e.id}:${e.n}]` : e.n);
+      const chosen = picked && Object.hasOwn(picked, w) && /^\d+$/.test(picked[w]);
+      if (c.platform === 'kick' && chosen) return tag({ id: picked[w], n: w });
+      // One from 7TV and the like works on both as it is.
+      if (this.emotes.find(c.platform, room, w)) return w;
+      const here = book.here.get(w);
+      if (here) return tag(here);
+      const twin = book.twins.get(w);
+      if (twin) return tag(twin);
+      if (twin === null || chosen) missed.add(w);
+      return w;
+    }).join('');
+    return { text: out, missed: [...missed] };
+  }
+
+  // The names translate() looks up. Kept, and renewed behind the scenes, so that
+  // sending is not held up. The very first time waits a moment at most.
+  async words(c, room) {
+    const key = `${c.platform}:${room}`;
+    const old = this.books.get(key);
+    if (!old || Date.now() - old.at > 5 * 60_000) {
+      if (!this.making.has(key)) this.making.set(key, this.book(c, room).then((b) => {
+        this.books.set(key, { ...b, at: Date.now() });
+        if (this.books.size > 60) this.books.delete(this.books.keys().next().value);
+      }).catch(() => {}).finally(() => this.making.delete(key)));
+      if (!old) await soon(this.making.get(key), 2500);
+    }
+    return this.books.get(key) || { here: new Map(), twins: new Map() };
+  }
+
+  async book(c, room) {
+    const accounts = this.accounts.summary();
+    const owner = (g, me) => (g.mine ? 'me' : normalName(g.title, me));
+    const tw = async (chat, id) => (accounts.twitch.name && accounts.twitch.emotes ? (await this.twitch(chat, id)).map((g) => ({ ...g, owner: owner(g, accounts.twitch.name) })) : []);
+    // Without the right to list sub emotes there is nothing to look up on Twitch.
+    const twitch = await (c.platform === 'twitch' ? tw(c, room) : tw({ channel: accounts.twitch.name }, accounts.twitch.userId).catch(() => []));
+    let kick;
+    if (c.platform === 'kick') kick = (await this.kick(c, room)).map((g) => ({ ...g, owner: owner(g, accounts.kick.name) }));
+    else {
+      const own = normalizeChannel('kick', accounts.kick.name || '');
+      const names = [...new Set([own, ...this.added(), ...this.open()])].filter(Boolean);
+      kick = (await Promise.all(names.map((n) => this.kickSets(n).then(([s]) => ({ tab: 'channel', title: n, owner: n === own ? 'me' : n.toLowerCase(), items: s.emotes.map((e) => item(e)) })).catch(() => null)))).filter(Boolean);
+    }
+    const [mine, theirs] = c.platform === 'twitch' ? [twitch, kick] : [kick, twitch];
+    const here = new Map(mine.flatMap((g) => g.items).filter((e) => !e.lock).map((e) => [e.n, e]));
+    const twins = new Map();
+    for (const g of theirs) {
+      if (g.tab === 'global' || g.tab === 'emojis') continue;
+      const same = mine.filter((x) => x.owner === g.owner && x.tab !== 'global' && x.tab !== 'emojis');
+      for (const [a, b] of pairs(g.items, same.flatMap((x) => x.items))) if (!twins.get(a)) twins.set(a, b && !b.lock ? b : null);
+    }
+    return { here, twins };
   }
 
   // Remembers good answers only, so a failed one is asked again next time.
@@ -31,6 +96,7 @@ export class Picker {
 
   // Lists to ask for again: one channel's, or everything the user may use.
   forget(platform, channel) {
+    this.books.clear();
     for (const k of this.known.keys()) if (channel ? k === `kick:${channel}` || k.startsWith('emotes:') : k.startsWith(platform === 'twitch' ? 'twitch' : 'kick')) this.known.delete(k);
   }
 
@@ -72,7 +138,7 @@ export class Picker {
       }
       const rank = (o) => (o === String(room) ? 0 : o ? 1 : 2);
       return [...by].sort((a, b) => rank(a[0]) - rank(b[0]) || (names.get(a[0]) || '').localeCompare(names.get(b[0]) || ''))
-        .map(([o, items]) => ({ site: 'twitch', tab: o ? 'subs' : 'global', title: o ? names.get(o) || 'Other channels' : 'Twitch global', items }));
+        .map(([o, items]) => ({ site: 'twitch', ...(o && o === String(me.userId) ? { mine: true } : {}), tab: o ? 'subs' : 'global', title: o ? names.get(o) || 'Other channels' : 'Twitch global', items }));
     });
   }
 
@@ -187,6 +253,40 @@ export class Picker {
 }
 
 const item = (e, lock) => ({ n: e.name, u: `https://files.kick.com/emotes/${e.id}/fullsize`, id: e.id, ...(lock ? { lock: true } : {}) });
+
+const normalName = (title, me) => { const n = title.replace(/ \(your channel\)$/, '').toLowerCase(); return n === String(me || '').toLowerCase() ? 'me' : n; };
+
+// Matches one channel's emotes on two platforms. Each platform puts its own
+// prefix in front, so names are compared without it: aisteezojoker, aisteeJoker.
+// Gives [name, twin or null] for each emote in from.
+export function pairs(from, to) {
+  const start = (list) => {
+    const all = list.map((e) => e.n.toLowerCase());
+    let p = all[0] || '';
+    for (const n of all) while (!n.startsWith(p)) p = p.slice(0, -1);
+    return p;
+  };
+  const [a, b] = [start(from), start(to)];
+  const out = [];
+  for (const e of from) {
+    const n = e.n.toLowerCase();
+    let best = null;
+    for (const t of to) {
+      const m = t.n.toLowerCase();
+      if (m === n) { best = { t, size: -1 }; break; }
+      // The part they share has to begin right after a prefix all the others have too.
+      for (let i = Math.min(a.length, n.length - 1); i >= 3; i--) {
+        const rest = n.slice(i);
+        if (!m.endsWith(rest)) continue;
+        const front = m.slice(0, -rest.length);
+        const exact = t.n.endsWith(e.n.slice(i)) ? 0 : 0.5;
+        if (front.length >= 3 && b.startsWith(front) && (!best || Math.abs(front.length - i) + exact < best.size)) best = { t, size: Math.abs(front.length - i) + exact };
+      }
+    }
+    out.push([e.n, best?.t || null]);
+  }
+  return out;
+}
 
 // Kick wants its own emotes as tags. Only names picked from the tray are
 // changed, so an ordinary word that happens to match stays a word.

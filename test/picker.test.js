@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { kickText, Picker } from '../src/main/picker.js';
+import { kickText, pairs, Picker } from '../src/main/picker.js';
 import { Emotes } from '../src/main/emotes.js';
 
 test('only emotes picked from the tray become Kick tags', () => {
@@ -15,7 +15,7 @@ test('a failed list is asked for again', async () => {
   const p = new Picker({
     fetch: async () => (up ? { ok: true, json: async () => [{ name: 'Global', emotes: [{ id: 5, name: 'KEKW' }] }] } : { ok: false }),
     endpoints: { kickSite: '' }, accounts: { summary: () => ({ twitch: {}, kick: {} }) }, browserJson: async () => null,
-    emotes: { loadGlobals: async () => {}, loadKick: async () => {}, groups: () => [] },
+    emotes: { loadGlobals: async () => {}, loadKick: async () => {}, fresh: async () => {}, groups: () => [] },
   });
   const c = { platform: 'kick', channel: 'a', meta: { userId: 1 } };
   assert.equal((await p.list(c))[0].note, 'failed');
@@ -27,7 +27,7 @@ test('sub-only Kick emotes are locked unless you subscribe or own the channel', 
   const make = (months) => new Picker({
     fetch: async (u) => ({ ok: true, json: async () => (u.includes('/users/') ? { subscribed_for: months } : [{ slug: 'a', emotes: [{ id: 5, name: 'aSub', subscribers_only: true }] }]) }),
     endpoints: { kickSite: '' }, accounts: { summary: () => ({ twitch: {}, kick: { name: 'me', userId: '7' } }) },
-    emotes: { loadGlobals: async () => {}, loadKick: async () => {}, groups: () => [] },
+    emotes: { loadGlobals: async () => {}, loadKick: async () => {}, fresh: async () => {}, groups: () => [] },
   });
   const lock = async (months, userId) => Boolean((await make(months).list({ platform: 'kick', channel: 'a', meta: { userId } }))[0].items[0].lock);
   assert.equal(await lock(0, 1), true);
@@ -46,7 +46,7 @@ test('your own and subscribed Kick emotes come along to other chats', async () =
       return { ok: true, status: 200, json: async () => [{ slug: 'x', user_id: s[0], emotes: [{ id: s[0] * 10, name: s[1], subscribers_only: true }, { id: s[0] * 10 + 1, name: s[2], subscribers_only: false }] }, { name: 'Global', emotes: [{ id: 5, name: 'KEKW' }] }] };
     },
     endpoints: { kickSite: '' }, accounts: { summary: () => ({ twitch: {}, kick: { name: 'Me', userId: '7' } }) }, browserJson: async () => null,
-    emotes: { loadGlobals: async () => {}, loadKick: async () => {}, groups: () => [] }, open: () => ['a', 'ex'], added: () => ['pal'],
+    emotes: { loadGlobals: async () => {}, loadKick: async () => {}, fresh: async () => {}, groups: () => [] }, open: () => ['a', 'ex'], added: () => ['pal'],
   });
   const show = (g) => g.map((x) => [x.title, x.items.map((e) => e.n + (e.lock ? '!' : ''))]);
   const away = await p.list({ platform: 'kick', channel: 'a', meta: { userId: 1 } });
@@ -78,4 +78,31 @@ test('the emote card says where an emote comes from', async () => {
   assert.deepEqual(await tw('other', pic('77')), { what: 'Twitch emote' });
   const ki = (id) => p.about({ platform: 'kick', channel: 'a', meta: { userId: 1 } }, { name: 'x', url: `https://files.kick.com/emotes/${id}/fullsize` });
   assert.deepEqual(await Promise.all([7, 8, 6, 5].map(ki)), [{ what: 'Channel emote', from: 'a' }, { what: 'Sub emote', from: 'pal' }, { what: 'Kick global emote' }, { what: 'Kick emote' }]);
+});
+
+test('emotes are matched across platforms by what follows the prefix', () => {
+  const list = (...n) => n.map((x) => ({ n: x }));
+  const kick = list('aisteezojoker', 'aisteezobald', 'aisteezobald2', 'aisteezocap', 'aisteezoHARAM', 'aisteezoemW');
+  const twitch = list('aisteeJoker', 'aisteeBald2', 'aisteeGDA', 'aisteeW');
+  assert.deepEqual(pairs(kick, twitch).map(([a, b]) => [a, b?.n]), [['aisteezojoker', 'aisteeJoker'], ['aisteezobald', undefined], ['aisteezobald2', 'aisteeBald2'], ['aisteezocap', undefined], ['aisteezoHARAM', undefined], ['aisteezoemW', undefined]]);
+  assert.equal(pairs(twitch, kick)[0][1].n, 'aisteezojoker');
+  assert.deepEqual(pairs(kick, []).map((x) => x[1]), kick.map(() => null));
+});
+
+test('typed emotes work on both platforms', async () => {
+  const emotes = new Emotes(async (u) => ({ ok: true, json: async () => (u.includes('7tv.io/v3/users') ? { emote_set: { emotes: [{ name: 'Silverhand', data: { host: { url: '//cdn.7tv.app/emote/A' } } }, { name: 'KEKW', data: { host: { url: '//cdn.7tv.app/emote/B' } } }] } } : {}) }));
+  await Promise.all([emotes.loadTwitch('9'), emotes.loadKick('7')]);
+  const p = new Picker({
+    emotes, endpoints: { twitchApi: '', kickSite: '' }, browserJson: async () => null, open: () => ['meow'],
+    accounts: { summary: () => ({ twitch: { name: 'Me', userId: '9', emotes: true }, kick: { name: 'Meow', userId: '7' } }),
+      authed: async (_p, u) => ({ ok: true, body: { data: u.includes('users?') ? [{ id: '9', display_name: 'Me' }] : u.includes('/user?') ? [{ id: 'a', name: 'mexJoker', owner_id: '9' }, { id: 'b', name: 'mexGDA', owner_id: '9' }, { id: '25', name: 'Kappa', owner_id: '0' }] : [] } }) },
+    fetch: async () => ({ ok: true, json: async () => [{ slug: 'meow', user_id: 7, emotes: [{ id: 1, name: 'meowjoker' }, { id: 2, name: 'meowHARAM' }, { id: 3, name: 'meowGDA', subscribers_only: true }] }, { name: 'Global', emotes: [{ id: 6, name: 'KEKW' }, { id: 8, name: 'catKISS' }] }] }),
+  });
+  const tw = (t, picked) => p.translate({ platform: 'twitch', channel: 'me', meta: { roomId: '9' } }, t, picked);
+  const ki = (t, picked) => p.translate({ platform: 'kick', channel: 'meow', meta: { userId: 7 } }, t, picked);
+  assert.deepEqual(await tw('hi  meowjoker mexGDA Silverhand joker'), { text: 'hi  mexJoker mexGDA Silverhand joker', missed: [] });
+  assert.deepEqual(await tw('meowHARAM', {}), { text: 'meowHARAM', missed: ['meowHARAM'] });
+  assert.deepEqual(await tw('catKISS', { catKISS: '8' }), { text: 'catKISS', missed: ['catKISS'] });
+  assert.deepEqual(await ki('mexJoker meowHARAM mexGDA Silverhand KEKW catKISS haram'), { text: '[emote:1:meowjoker] [emote:2:meowHARAM] [emote:3:meowGDA] Silverhand KEKW [emote:8:catKISS] haram', missed: [] });
+  assert.equal((await ki('KEKW', { KEKW: '6' })).text, '[emote:6:KEKW]');
 });

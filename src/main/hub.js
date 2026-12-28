@@ -18,6 +18,7 @@ export class Hub {
     this.ctx = { ...ctx, pace: ctx.pace || pacer({ twitch: [18, 10_500], kick: [18, 5000] }) };
     this.send = send;
     this.live = new Map();
+    this.born = Date.now();
     this.queue = [];
     this.recent = new Map(); // chat key -> its latest updates, so a busy chat cannot push out a quiet one
     this.count = 0;
@@ -26,12 +27,15 @@ export class Hub {
   }
 
   setSources(list) {
+    if (list.length) this.began ??= Date.now();
     const want = new Map(list.map((s) => [`${s.platform}:${s.channel}`, s]));
     for (const [key, c] of this.live) if (!want.has(key)) { c.stop(); this.live.delete(key); this.recent.delete(key); }
     for (const [key, s] of want) {
       const Type = TYPES[s.platform];
       if (this.live.has(key) || !Type) continue;
       const c = new Type(s.platform, s.channel, this.ctx, (type, data) => this.push(type, data));
+      // Chats that open with the app may start empty. One opened later shows what was said.
+      c.opened = Date.now() - this.began < 10_000 ? this.born : 0;
       this.live.set(key, c);
       c.start();
     }

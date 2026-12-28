@@ -242,6 +242,7 @@ sub('Message colors'), text('Untick a color to show those messages without it. I
         boxIn('badgesOff', 'subscriber', 'Subscriber'), boxIn('badgesOff', 'vanity', 'Vanity', 'Bits, gifted subs, levels and events'),
         sub('Overlay'), pick('overlayOpacity', 'Background opacity', [0, 20, 40, 60, 80, 100].map((n) => [n, `${n}%`])),
         sub('Miscellaneous'),
+        box('emptyStart', 'Start with an empty chat', 'Leaves out what was said before you opened Steezorino. Chats you open later still show it.'),
         box('history', 'Load message history on connect', 'Shows older Twitch messages, grayed out.', () => { S().historyAsked = true; save(); }),
         text('Older Twitch messages come from a free service by another developer, which sees which channels you open. ', link('About it', 'https://recent-messages.robotty.de'), '. Kick sends its own.'),
         box('readable', 'Readable username colors'),

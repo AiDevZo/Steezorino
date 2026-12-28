@@ -131,7 +131,7 @@ app.whenReady().then(() => {
     added: () => (config.get('ui')?.kickSubs || []).filter((x) => typeof x === 'string').slice(0, 30),
   });
   hub = new Hub({
-    fetch, emotes, badges, endpoints, cache, browserJson, pinEvery: dev?.pinEvery, history: () => opt().history === true, twitchPin: (id) => accounts.twitchPin(id),
+    fetch, emotes, badges, endpoints, cache, browserJson, pinEvery: dev?.pinEvery, history: () => opt().history === true, emptyStart: () => opt().emptyStart !== false, twitchPin: (id) => accounts.twitchPin(id),
     WebSocket: globalThis.WebSocket,
     eulerKey: () => secrets.get('euler') || '',
     tiktok: () => import(dev?.tiktok || 'tiktok-live-connector'),
@@ -551,6 +551,7 @@ function settingsPlace() {
 }
 
 function registerIpc(emotes, watcher, people, gotCode, picker, send) {
+  let warm; // looks up emote names ahead of the first message
   const calls = {};
   // Settings can be changed in two windows. Each change made in the Settings
   // window counts up, and an older copy from the main window does not undo it.
@@ -611,7 +612,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
   handle('obs', () => dock.info());
   handle('obs-reset', () => dock.reset());
   handle('normalize', (p, v) => normalizeChannel(p, v));
-  handle('sources', (list) => { mainSources = Array.isArray(list) ? list : []; applySources(); return hub.statuses(); });
+  handle('sources', (list) => { mainSources = Array.isArray(list) ? list : []; applySources(); clearTimeout(warm); warm = setTimeout(() => { for (const k of hub.shown || []) { const c = hub.get(k); const room = c?.platform === 'twitch' ? c.meta.roomId : c?.platform === 'kick' ? c.meta.userId : null; if (room && accounts.summary()[c.platform].name) picker.words(c, String(room)); } }, 5000); return hub.statuses(); });
   handle('statuses', () => hub.statuses());
   handle('popup', (tab, kind) => attempt(() => { popups.open(tab, ['overlay', 'emotes'].includes(kind) ? kind : 'window'); }));
   handle('emote-pick', () => {});
@@ -679,15 +680,17 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
       return typeof r === 'string' ? { ok: true, done: r } : { ok: true, done: r.text, links: r.links, copy: r.copy, clip: r.clip };
     } catch (e) { return { ok: false, error: e.message, settings: e.settings, page: e.page, stream: e.stream }; }
   });
-  handle('send', (key, text, picked, replyTo) => attempt(() => {
+  handle('send', async (key, text, picked, replyTo) => { let missed = []; const r = await attempt(async () => {
     const c = hub.get(key);
     if (!c) throw new Error('This channel is not open.');
     let t = String(text);
     if (t.length > 500) throw new Error('Too long. A message can have 500 characters.');
-    if (c.platform === 'kick') t = kickText(t, picked);
+    const out = await picker.translate(c, t, picked).catch(() => null);
+    // Kick's emote tags are long. If they do not all fit, only the picked ones are made.
+    if (out && out.text.length <= 500) { t = out.text; missed = out.missed; } else if (c.platform === 'kick') t = kickText(t, picked);
     if (t.length > 500) throw new Error('Too long for Kick. Each Kick emote takes up about 20 letters.');
     return accounts.send(c.platform, c.meta, t, { replyTo: /^[\w-]{8,64}$/.test(replyTo || '') ? replyTo : undefined, repeat: opt().duplicates !== false });
-  }));
+  }); return r.ok && missed.length ? { ...r, missed } : r; });
   return calls;
 }
 

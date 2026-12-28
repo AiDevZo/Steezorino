@@ -118,7 +118,8 @@ export class Connector {
       for (const x of mine.splice(0)) if (x.m) this.message(x.m); else this.remove(x.what);
     };
     const late = setTimeout(release, 1000);
-    const list = await load().catch(() => []);
+    let list = await load().catch(() => []);
+    if (this.opened && this.ctx.emptyStart?.()) list = list?.filter((m) => m.ts >= this.opened);
     clearTimeout(late);
     if (this.stopped) return;
     // Older ones go in front of any that are still held.
