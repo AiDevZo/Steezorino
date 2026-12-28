@@ -21,8 +21,10 @@ const KEEP = 600; // messages kept per channel
 const LIVE = 200; // messages drawn while following; older ones are drawn on scrolling up
 const keep = () => (S().light ? 250 : KEEP);
 const live = () => (S().light ? 80 : LIVE);
-const moving = () => S().moving && !S().light && (!S().movingFocused || document.hasFocus());
+const moving = () => S().moving && !S().light && (!S().movingFocused || focused());
 
+const pages = () => [document, ...[...cardWins.keys()].map((w) => w.document)]; // this window and the user cards in theirs
+const focused = () => pages().some((d) => d.hasFocus());
 const $ = (s, el = document) => el.querySelector(s);
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -37,6 +39,8 @@ function h(tag, props = {}, ...kids) {
   el.append(...kids.flat().filter((x) => x != null && x !== false));
   return el;
 }
+const cards = new Set(); // every open user card, pinned ones included
+const cardWins = new Map(); // window -> the user card in it
 const uid = () => crypto.randomUUID().slice(0, 8);
 const keyOf = (s) => `${s.platform}:${s.channel}`;
 
@@ -58,7 +62,7 @@ const defaults = {
   headUptime: false, headViewers: false, headCategory: false, headTitle: false, badgesOff: [], readable: true, comma: true, boldNames: true, colorNames: true, linksDouble: false,
   // The other pages
   nicknames: [], commands: [], filters: [], hotkeys: {}, timeouts: [1, 10, 60, 1440, 10080], notifyLive: [], notifySound: false,
-  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, autoUpdate: true, colorsOff: [], highlightsTab: false, history: false, historyAsked: false,
+  muted: [], modButtons: ['ban', '10m', 'delete'], streamlinkPath: '', streamlinkQuality: 'best', overlayOpacity: 40, hideTabs: false, emotePopup: false, settingsWindow: false, cardWindow: true, autoUpdate: true, colorsOff: [], highlightsTab: false, history: false, historyAsked: false,
   highlights: [], highlightUsers: [], noHighlightUsers: [], ignoreWords: [], ignoreUsers: [],
 };
 // Saved settings over the defaults. A setting damaged by hand goes back to its default.
@@ -224,6 +228,7 @@ function applySettings() {
   api.tray?.(s.tray);
   compileRules();
   coverUp();
+  for (const [w, c] of [...cardWins]) if (s.cardWindow) dress(w); else closeCard(c);
 }
 // Private things in Settings hide or come back when Streamer Mode changes.
 const coverUp = () => { for (const x of document.querySelectorAll('.priv')) x.redo(); if (accounts) drawWho(); };
@@ -478,8 +483,8 @@ function drawParts(parts) {
 // While another window is in front, emotes can hold still.
 function motion() {
   if (!S().movingFocused || !S().moving || S().light) return;
-  const on = document.hasFocus();
-  for (const img of document.querySelectorAll('.log .emo, .pin .emo, .card .emo')) if (img.emote) { const src = on ? img.emote.url : still(img.emote.url); if (img.src !== src) img.src = src; }
+  const on = focused();
+  for (const img of pages().flatMap((d) => [...d.querySelectorAll('.log .emo, .pin .emo, .card .emo')])) if (img.emote) { const src = on ? img.emote.url : still(img.emote.url); if (img.src !== src) img.src = src; }
 }
 
 // The larger pictures the emote sites keep. Kick has one size.
@@ -495,6 +500,8 @@ function showTip(img) {
   hideTip();
   if (S().emoteTip === "Don't show" || (S().emoteTip === 'Hold shift' && !shift)) return;
   const e = img.emote || img.badge;
+  const doc = img.ownerDocument;
+  const w = doc.defaultView;
   const mine = (tip = { img });
   mine.wait = setTimeout(() => {
     if (!img.isConnected) return hideTip();
@@ -512,11 +519,11 @@ function showTip(img) {
     const place = () => {
       const at = img.getBoundingClientRect();
       const top = at.top - el.offsetHeight - 6;
-      el.style.left = `${Math.max(4, Math.min(at.left + at.width / 2 - el.offsetWidth / 2, innerWidth - el.offsetWidth - 4))}px`;
-      el.style.top = `${top >= 4 ? top : Math.min(at.bottom + 6, innerHeight - el.offsetHeight - 4)}px`;
+      el.style.left = `${Math.max(4, Math.min(at.left + at.width / 2 - el.offsetWidth / 2, w.innerWidth - el.offsetWidth - 4))}px`;
+      el.style.top = `${top >= 4 ? top : Math.min(at.bottom + 6, w.innerHeight - el.offsetHeight - 4)}px`;
     };
     const say = (i) => { about.replaceChildren(...[i.what, i.from && `from ${i.from}`, i.by && `by ${i.by}`].filter(Boolean).map((t) => h('div', {}, t))); place(); };
-    document.body.append(el);
+    doc.body.append(el);
     place();
     // Chat moves on under a pointer that is resting.
     mine.watch = setInterval(() => { if (!img.isConnected || !img.matches(':hover')) hideTip(); }, 200);
@@ -526,7 +533,7 @@ function showTip(img) {
     if (msg?.key) api.emoteAbout(msg.key, { name: e.name, url: e.url }).then((i) => { if (i && tip === mine) say(i); }).catch(() => {});
   }, 120);
 }
-document.addEventListener('pointerover', (e) => {
+const overTip = (e) => {
   shift = e.shiftKey;
   const img = e.target.closest?.('.emo, .pick, .badge');
   const head = !img && !e.target.closest?.('.icon') && e.target.closest?.('.head');
@@ -534,7 +541,8 @@ document.addEventListener('pointerover', (e) => {
   if (img && img === tip?.img) return;
   under = img?.emote || img?.badge ? img : null;
   if (under) showTip(under); else hideTip();
-});
+};
+document.addEventListener('pointerover', overTip);
 document.addEventListener('pointerdown', (e) => { if (e.target.closest?.('.head')) hideTip(); }, true);
 
 // What a live channel's line and card may show right now. kind: head or hover.
@@ -2609,7 +2617,6 @@ function modTools(m) {
 }
 
 const day = (v) => { const d = new Date(v || NaN); return Number.isNaN(+d) ? null : d.toLocaleDateString('en-CA'); };
-const cards = new Set(); // every open card, pinned ones included
 
 function showCard(m, e) {
   e.stopPropagation();
@@ -2641,7 +2648,7 @@ function showCard(m, e) {
       i.failed && 'Details are not available right now.',
     ];
     facts.replaceChildren(...rows.filter(Boolean).map((t) => h('div', {}, t)));
-    if (i.needSignIn && !dock) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { hideCard(); showSettings('Accounts'); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
+    if (i.needSignIn && !dock) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { closeCard(c); window.focus(); showSettings('Accounts'); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
   };
 
   const notes = h('textarea', { placeholder: 'Only you can see this', 'aria-label': `Notes about ${u.name}`, value: cfg.notes?.[key] || '', maxLength: 1000,
@@ -2658,19 +2665,20 @@ function showCard(m, e) {
   };
   c.gone = (hit) => { for (const el of past.children) if (el.msg && hit(el.msg)) el.classList.add('gone'); };
 
-  const pin = h('button', { class: 'mini', 'aria-pressed': false, title: 'Keep this card open', onclick: () => {
-    const on = c.id === 'card';
+  const pin = h('button', { class: 'mini', 'aria-pressed': false, title: 'Keep this card open. The next name you click gets its own.', onclick: () => {
+    const on = !c.pinned;
+    c.pinned = on;
     c.id = on ? '' : 'card';
     pin.setAttribute('aria-pressed', on);
     pin.textContent = on ? 'Pinned' : 'Pin';
-    if (!on) for (const o of [...cards]) if (o !== c && o.id === 'card') closeCard(o);
+    if (!on) for (const o of [...cards]) if (o !== c && !o.pinned) closeCard(o);
   } }, 'Pin');
   const head = h('div', { class: 'top' }, face, h('div', { class: 'info' },
     h('div', { class: 'l' }, who, copy(u.login || u.name, 'name'), h('span', { class: 'grow' }), pin, h('button', { class: 'x', 'aria-label': 'Close card', onclick: () => closeCard(c) }, '×')),
     h('div', { class: 'l dim' }, PLATFORMS[m.platform].name, u.id && m.platform !== 'youtube' ? [` · ID: ${u.id}`, copy(u.id, 'ID')] : ''),
     facts));
   head.addEventListener('pointerdown', (d) => {
-    if (d.target.closest('button')) return;
+    if (c.win || d.target.closest('button')) return; // a window is moved by the system
     const [x, y, l, t] = [d.clientX, d.clientY, c.offsetLeft, c.offsetTop];
     head.setPointerCapture(d.pointerId);
     const move = (v) => place(c, l + v.clientX - x, t + v.clientY - y);
@@ -2683,19 +2691,54 @@ function showCard(m, e) {
       dock ? null : h('button', { class: 'link', onclick: () => { notes.hidden = false; notes.focus(); } }, secretNotes ? 'Show notes' : notes.value ? 'Notes' : 'Add notes'),
       h('button', { class: 'link', onclick: () => api.open(page) }, 'Open profile')),
     notes, modTools(m) || '', past);
-  document.body.append(c);
+  if (!S().cardWindow || api.dock || !putInWindow(c, u.name)) document.body.append(c);
   cards.add(c);
   const lookup = m.platform === 'twitch' || m.platform === 'kick';
   drawFacts({ loading: lookup });
-  place(c, e.clientX, e.clientY + 12);
+  if (!c.win) place(c, e.clientX, e.clientY + 12);
   past.scrollTop = 1e6;
-  if (lookup) api.person(m.key, { id: u.id, name: u.name, login: u.login }).then((i) => { if (c.isConnected) { drawFacts(i); showFace(i.avatar); place(c, c.offsetLeft, c.offsetTop); } });
+  if (lookup) api.person(m.key, { id: u.id, name: u.name, login: u.login }).then((i) => { if (c.isConnected) { drawFacts(i); showFace(i.avatar); if (!c.win) place(c, c.offsetLeft, c.offsetTop); } });
 }
 function place(c, x, y) {
   c.style.left = `${Math.max(4, Math.min(x, innerWidth - c.offsetWidth - 4))}px`;
   c.style.top = `${Math.max(4, Math.min(y, innerHeight - c.offsetHeight - 4))}px`;
 }
-function closeCard(c) { cards.delete(c); c.remove(); }
+function closeCard(c) { cards.delete(c); if (c.win) { cardWins.delete(c.win); c.win.close(); } else c.remove(); }
+
+// A user card in a window of its own, to drag to another screen. It runs as part
+// of this window, so it opens at once and hardly takes memory. The one that is
+// open is used again, where it was put, unless it is pinned.
+function putInWindow(c, name) {
+  let w = [...cardWins].find(([x, o]) => !x.closed && !o.pinned)?.[0];
+  if (w) cards.delete(cardWins.get(w));
+  else {
+    w = window.open('about:blank', `card-${uid()}`, 'popup');
+    if (!w) return false;
+    const d = w.document;
+    d.head.append(h('meta', { charset: 'utf-8' }), h('link', { rel: 'stylesheet', href: new URL('style.css', location.href).href }));
+    d.documentElement.lang = 'en';
+    d.addEventListener('pointerover', overTip);
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCard(cardWins.get(w)); });
+    w.addEventListener('focus', motion);
+    w.addEventListener('blur', motion);
+    w.addEventListener('pagehide', () => { cards.delete(cardWins.get(w)); cardWins.delete(w); if (tip?.img.ownerDocument === d) hideTip(); });
+  }
+  c.win = w;
+  cardWins.set(w, c);
+  w.document.title = name;
+  w.document.body.replaceChildren(c);
+  dress(w);
+  w.focus();
+  return true;
+}
+// The same theme, font and colors as here.
+function dress(w) {
+  const [from, to] = [document.documentElement, w.document.documentElement];
+  to.dataset.theme = from.dataset.theme;
+  to.className = from.className;
+  to.style.cssText = from.style.cssText;
+  w.document.body.className = `card-win${S().light ? ' light-mode' : ''}`;
+}
 function hideCard() { const c = $('#card'); if (c) closeCard(c); }
 
 // Asked while the window sits in the tray: is there nothing here to lose?

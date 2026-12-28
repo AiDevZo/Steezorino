@@ -493,7 +493,7 @@ dialog.wide .found { max-height: none; height: calc(100% - 90px); }
 /* The top bar, like Chatterino's: the name on the left, the account and the gear
    on the right, then the usual window buttons, which the system draws. */
 #title { display: flex; align-items: center; flex: none; height: env(titlebar-area-height, 32px); padding-left: 12px; padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 4px); background: var(--bar); app-region: drag; user-select: none; }
-#title button, dialog, .menu, .card, .clip-card, .tray { app-region: no-drag; }
+#title button, dialog, .menu, body:not(.card-win) .card, .clip-card, .tray { app-region: no-drag; }
 #app-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); opacity: .82; }
 #title > .grow { min-width: 0; }
 #who { margin: 0; padding: 0 6px; height: 26px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; font-size: 14px; color: var(--text); }
@@ -536,3 +536,9 @@ dialog.wide .found { max-height: none; height: calc(100% - 90px); }
 
 /* Inside Twitch or Kick, the site's fold-away arrow has the corner to itself. */
 .embed .head { height: 40px; padding-left: 48px; }
+
+/* A user card in a window of its own. Its top is what it is dragged by. */
+.card-win .card { position: static; width: 100%; height: 100vh; max-height: none; border-radius: 0; box-shadow: none; }
+.card-win .top { app-region: drag; }
+.card-win .top button { app-region: no-drag; }
+.card-win .past { max-height: none; border-radius: 0; }

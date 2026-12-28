@@ -1,11 +1,5 @@
 ### What's new
 
-- Switching between streams is instant, in the app and in your browser. Streams open in your browser stay ready, so their chat is there right away, and new ones connect faster
-- Fixed: going back to a stream in Watching now could show an empty chat until someone typed
-- Fixed: with more than about six Twitch or Kick tabs open, new ones never showed a chat
-- Kick chat shows when someone celebrates their sub, like "celebrates their subscription for 6 months!"
-- The stream picture shows for Kick
-- On Kick, the replaced chat has a button to collapse it. On Twitch, the collapse arrow no longer covers the channel name
-- Lighter on your computer: a chat in a browser tab you are not looking at rests until you come back
-
-**Already added the extension?** It updates itself after Steezorino does. Reload your Twitch and Kick tabs once.
+- Click a name in chat and their card opens in its own window. Drag it by the top to anywhere, even another monitor. It stays open while you use the chat, and the next name you click shows in the same window, right where you put it
+- Pin a card to keep that person open. The next name then gets a window of its own
+- Prefer the card inside Steezorino? Untick Settings, General, Interface, Open user cards in their own window

@@ -198,7 +198,7 @@ app.whenReady().then(() => {
   dock.start();
   try { copyExtension(); } catch (e) { note('extension', e); }
   nativeTheme.themeSource = themeOf(opt().theme);
-  popups = new Popups({ BrowserWindow, config, preload: path.join(here, '../preload.cjs'), ui: UI, changed: applySources, textMenu, trouble: (t) => note('popup', t) });
+  popups = new Popups({ BrowserWindow, config, preload: path.join(here, '../preload.cjs'), ui: UI, changed: applySources, letCards, textMenu, trouble: (t) => note('popup', t) });
   createWindow();
   live.start();
   popups.restore();
@@ -293,7 +293,7 @@ function createWindow() {
   const save = () => { if (win && !win.isMinimized() && !win.isMaximized()) config.set('bounds', win.getBounds()); };
   win.on('resized', save);
   win.on('moved', save);
-  win.webContents.setWindowOpenHandler(({ url }) => { openUrl(url); return { action: 'deny' }; });
+  letCards(win, openUrl);
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('before-input-event', (_e, i) => { if (dev && i.key === 'F12') win.webContents.toggleDevTools(); });
   win.loadFile(UI);
@@ -313,6 +313,62 @@ function recover() {
   });
   win.on('unresponsive', () => { clearTimeout(frozen); frozen = setTimeout(() => { note('window', 'stopped responding'); if (win && !win.isDestroyed()) win.webContents.forcefullyCrashRenderer(); }, 12_000); });
   win.on('responsive', () => clearTimeout(frozen));
+}
+
+// A chat window may open user cards in windows of their own: empty pages that it
+// fills itself. They can ask the app for nothing. Any other address goes to `other`.
+const cardWins = new Map(); // window -> the page that fills it
+let cardAt = 0;
+function letCards(w, other = () => {}) {
+  const mine = new Set();
+  const wc = w.webContents;
+  wc.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== 'about:blank' || !/^card-\w+$/.test(frameName) || mine.size >= 12) { if (url !== 'about:blank') other(url); return { action: 'deny' }; }
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        ...cardPlace(wc.getZoomFactor()), minWidth: 260, minHeight: 200, frame: false, show: false, fullscreenable: false, maximizable: false, minimizable: false,
+        titleBarStyle: 'default', titleBarOverlay: false, alwaysOnTop: w.isAlwaysOnTop(), title: 'Steezorino',
+        // Above the chat it came from. On a Mac that would also tie their places together.
+        ...(process.platform === 'darwin' ? {} : { parent: w }),
+        backgroundColor: ['Light', 'White'].includes(opt().theme) ? '#e8e8ec' : '#1b1b1f',
+        webPreferences: { preload: undefined, contextIsolation: true, sandbox: true, nodeIntegration: false },
+      },
+    };
+  });
+  wc.on('did-create-window', (c) => {
+    mine.add(c);
+    cardWins.set(c, wc);
+    zoomCards();
+    c.webContents.on('dom-ready', zoomCards);
+    const show = () => { if (!c.isDestroyed() && !c.isVisible()) c.show(); };
+    c.once('ready-to-show', show);
+    setTimeout(show, 500);
+    c.on('resized', () => { const [width, height] = c.getSize(); const z = wc.isDestroyed() ? 1 : wc.getZoomFactor(); config.set('cardSize', { width: Math.round(width / z), height: Math.round(height / z) }); });
+    c.on('closed', () => { mine.delete(c); cardWins.delete(c); });
+    c.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    c.webContents.on('will-navigate', (e) => e.preventDefault());
+    c.webContents.on('context-menu', (_e, p) => textMenu(c, p));
+  });
+  // Without the page that fills them they are dead.
+  const end = () => { for (const c of mine) if (!c.isDestroyed()) c.destroy(); };
+  wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) end(); });
+  wc.on('render-process-gone', end);
+  w.on('closed', end);
+}
+// Cards are as large as the chat they came from.
+function zoomCards() { for (const [c, wc] of cardWins) if (!c.isDestroyed() && !wc.isDestroyed() && Math.abs(c.webContents.getZoomFactor() - wc.getZoomFactor()) > 0.001) c.webContents.setZoomFactor(wc.getZoomFactor()); }
+// Beside the pointer, on the screen it is on, a bit further for the next one.
+function cardPlace(zoom) {
+  const at = screen.getCursorScreenPoint();
+  const a = screen.getDisplayNearestPoint(at).workArea;
+  const old = config.get('cardSize') || {};
+  const size = (v, usual, most) => Math.min(most, Math.round((v >= 200 && v <= 3000 ? v : usual) * zoom));
+  const width = size(old.width, 430, a.width);
+  const height = size(old.height, 460, a.height);
+  const step = (cardAt = (cardAt + 1) % 6) * 14;
+  const fit = (v, from, room) => Math.round(Math.max(from, Math.min(v, from + room)));
+  return { width, height, x: fit(at.x + step, a.x, a.width - width), y: fit(at.y + 12 + step, a.y, a.height - height) };
 }
 
 // Right-click in a text box: spelling suggestions first, then the usual.
@@ -480,6 +536,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
     updates?.changed?.();
     dock.push('config', ui);
     popups.send('config', ui);
+    if (cardWins.size) setTimeout(zoomCards, 100);
     if (before !== JSON.stringify([opt().notifyLive, opt().streamerMode])) { live.soon(); watchStreaming(); }
   };
   const handle = (name, fn) => {
@@ -556,7 +613,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
   handle('open', (url) => openUrl(url));
   handle('tray', (on) => setTray(Boolean(on) && process.platform !== 'darwin'));
   handle('wake', () => hub.wake());
-  handle('on-top', (v) => { win.setAlwaysOnTop(Boolean(v)); if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(Boolean(v)); });
+  handle('on-top', (v) => { win.setAlwaysOnTop(Boolean(v)); for (const c of cardWins.keys()) if (!c.isDestroyed()) c.setAlwaysOnTop(Boolean(v)); if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(Boolean(v)); });
   handle('euler-key', (v) => { secrets.set('euler', String(v || '').trim()); hub.reconnectPlatform('tiktok'); });
   handle('setup-watch', (p) => (p ? watcher.start(p) : watcher.stop()));
   handle('setup-paste', (p, kind, v) => { const hit = clipboardCode(p, v); if (hit?.kind !== kind) return false; gotCode(p, hit); return true; });
