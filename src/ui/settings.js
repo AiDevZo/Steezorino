@@ -159,7 +159,7 @@ const PAGES = {
         box('askClose', 'Ask before closing a tab', `When off, a tab closes right away.${hotkey('reopen', S().hotkeys) ? ` ${hotkey('reopen', S().hotkeys)} brings the last one back.` : ''}`),
         box('tabLive', 'Mark tabs with live channels', 'Shows a red dot on a tab when one of its channels is live. Twitch needs you to be signed in for this.'),
         box('settingsWindow', 'Open settings in its own window', 'Lets you watch the chat change while you choose.', (on) => { if (on && !document.body.classList.contains('settings-win')) { closeDialog(); showSettings('General'); } }),
-        box('cardWindow', 'Open user cards in their own window', 'Click a name in chat, then drag the card anywhere, even to another monitor. When off, it stays inside Steezorino.'),
+        box('cardWindow', 'Open user cards in their own window', 'Click a name in chat, then drag the card anywhere, even to another monitor. Works from the OBS dock too. When off, it stays inside the chat.'),
         box('light', 'Light mode for slower computers', 'Uses still emotes and keeps fewer old messages.')],
       ['Stream info', text('Rest your mouse on the bar with the channel name, right below the tabs, to see this about a live stream. Works for Twitch and Kick. Twitch needs you to be signed in.'),
         box('hoverPicture', 'Picture of the stream'), box('hoverTitle', 'Stream title'), box('hoverUptime', 'How long it has been live'), box('hoverViewers', 'Viewer count'), box('hoverCategory', 'Category'),

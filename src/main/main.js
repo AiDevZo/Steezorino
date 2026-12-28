@@ -185,6 +185,7 @@ app.whenReady().then(() => {
     state: () => ({ config: config.get('ui') || {}, streaming, live: live.all(), accounts: accounts.summary() }),
     wanted: () => applySources(),
     call: (fn, args) => {
+      if (fn === 'card') return cardFromObs(...args);
       if (fn === 'init') {
         const one = args[0]?.chat ? oneChat(args[0].chat) : null;
         return { config: config.get('ui') || null, accounts: accounts.summary(), version: app.getVersion(), mac: process.platform === 'darwin', live: live.all(),
@@ -270,14 +271,14 @@ function toWindows(batch) {
   dock?.push('chat', batch, false);
 }
 
-function createWindow() {
+function createWindow(hidden = false) {
   const b = config.get('bounds') || { width: 1180, height: 760 };
   win = new BrowserWindow({
     ...b, minWidth: 260, minHeight: 300, backgroundColor: ['Light', 'White'].includes(opt().theme) ? '#f4f4f6' : '#191919', title: 'Steezorino', show: false,
     ...(process.platform === 'darwin' ? {} : { titleBarStyle: 'hidden', titleBarOverlay: barColors(config.get('bar')) }),
     webPreferences: { preload: path.join(here, '../preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
-  win.once('ready-to-show', () => win.show());
+  if (!hidden) win.once('ready-to-show', () => win.show());
   win.on('close', (e) => {
     if (quitting || !tray) return;
     e.preventDefault();
@@ -318,34 +319,38 @@ function recover() {
 // A chat window may open user cards in windows of their own: empty pages that it
 // fills itself. They can ask the app for nothing. Any other address goes to `other`.
 const cardWins = new Map(); // window -> the page that fills it
+const farCards = new Set(); // those asked for from OBS
 let cardAt = 0;
 function letCards(w, other = () => {}) {
   const mine = new Set();
   const wc = w.webContents;
   wc.setWindowOpenHandler(({ url, frameName }) => {
-    if (url !== 'about:blank' || !/^card-\w+$/.test(frameName) || mine.size >= 12) { if (url !== 'about:blank') other(url); return { action: 'deny' }; }
+    if (url !== 'about:blank' || !/^card(far)?-\w+$/.test(frameName) || mine.size >= 12) { if (url !== 'about:blank') other(url); return { action: 'deny' }; }
+    const far = frameName.startsWith('cardfar-');
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
         ...cardPlace(wc.getZoomFactor()), minWidth: 260, minHeight: 200, frame: false, show: false, fullscreenable: false, maximizable: false, minimizable: false,
-        titleBarStyle: 'default', titleBarOverlay: false, alwaysOnTop: w.isAlwaysOnTop(), title: 'Steezorino',
+        titleBarStyle: 'default', titleBarOverlay: false, alwaysOnTop: far || w.isAlwaysOnTop(), title: 'Steezorino',
+        // From OBS: above OBS, and there even when Steezorino is minimized.
         // Above the chat it came from. On a Mac that would also tie their places together.
-        ...(process.platform === 'darwin' ? {} : { parent: w }),
+        ...(far || process.platform === 'darwin' ? {} : { parent: w }),
         backgroundColor: ['Light', 'White'].includes(opt().theme) ? '#e8e8ec' : '#1b1b1f',
         webPreferences: { preload: undefined, contextIsolation: true, sandbox: true, nodeIntegration: false },
       },
     };
   });
-  wc.on('did-create-window', (c) => {
+  wc.on('did-create-window', (c, { frameName }) => {
     mine.add(c);
     cardWins.set(c, wc);
+    if (frameName.startsWith('cardfar-')) farCards.add(c);
     zoomCards();
     c.webContents.on('dom-ready', zoomCards);
     const show = () => { if (!c.isDestroyed() && !c.isVisible()) c.show(); };
     c.once('ready-to-show', show);
     setTimeout(show, 500);
     c.on('resized', () => { const [width, height] = c.getSize(); const z = wc.isDestroyed() ? 1 : wc.getZoomFactor(); config.set('cardSize', { width: Math.round(width / z), height: Math.round(height / z) }); });
-    c.on('closed', () => { mine.delete(c); cardWins.delete(c); });
+    c.on('closed', () => { mine.delete(c); cardWins.delete(c); farCards.delete(c); });
     c.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     c.webContents.on('will-navigate', (e) => e.preventDefault());
     c.webContents.on('context-menu', (_e, p) => textMenu(c, p));
@@ -355,6 +360,26 @@ function letCards(w, other = () => {}) {
   wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) end(); });
   wc.on('render-process-gone', end);
   w.on('closed', end);
+}
+// A name clicked in the OBS dock. The main window draws the card, also from the tray.
+async function cardFromObs(key, id) {
+  const m = hub.messages(String(key)).find((x) => x.id === id);
+  if (!m || opt().cardWindow === false) return { ok: false };
+  if (!win || win.isDestroyed()) {
+    if (!resting) return { ok: false };
+    createWindow(true);
+    resting = false;
+    restTimer = setTimeout(rest, 60_000); // it goes back to rest once the card is closed
+  }
+  const w = win;
+  for (let i = 0; i < 50 && !w.isDestroyed(); i++) {
+    if (await w.webContents.executeJavaScript(`window.openCard?.(${JSON.stringify(m)}) ?? false`, true).catch(() => false)) {
+      for (const c of farCards) if (!c.isDestroyed() && c.isVisible()) c.moveTop();
+      return { ok: true };
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return { ok: false };
 }
 // Cards are as large as the chat they came from.
 function zoomCards() { for (const [c, wc] of cardWins) if (!c.isDestroyed() && !wc.isDestroyed() && Math.abs(c.webContents.getZoomFactor() - wc.getZoomFactor()) > 0.001) c.webContents.setZoomFactor(wc.getZoomFactor()); }
@@ -613,7 +638,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
   handle('open', (url) => openUrl(url));
   handle('tray', (on) => setTray(Boolean(on) && process.platform !== 'darwin'));
   handle('wake', () => hub.wake());
-  handle('on-top', (v) => { win.setAlwaysOnTop(Boolean(v)); for (const c of cardWins.keys()) if (!c.isDestroyed()) c.setAlwaysOnTop(Boolean(v)); if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(Boolean(v)); });
+  handle('on-top', (v) => { win.setAlwaysOnTop(Boolean(v)); for (const c of cardWins.keys()) if (!c.isDestroyed() && !farCards.has(c)) c.setAlwaysOnTop(Boolean(v)); if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(Boolean(v)); });
   handle('euler-key', (v) => { secrets.set('euler', String(v || '').trim()); hub.reconnectPlatform('tiktok'); });
   handle('setup-watch', (p) => (p ? watcher.start(p) : watcher.stop()));
   handle('setup-paste', (p, kind, v) => { const hit = clipboardCode(p, v); if (hit?.kind !== kind) return false; gotCode(p, hit); return true; });

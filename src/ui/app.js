@@ -170,6 +170,7 @@ async function init() {
   drawWho();
   render();
   if (got.recent?.length) onBatch(got.recent); // after a restart of the window
+  if (!dock) window.openCard = (m) => { drawCard(m, {}, true); return true; }; // for a name clicked in OBS
   await syncSources();
 }
 
@@ -2621,9 +2622,18 @@ const day = (v) => { const d = new Date(v || NaN); return Number.isNaN(+d) ? nul
 function showCard(m, e) {
   e.stopPropagation();
   hideCard();
+  if (!api.card || !S().cardWindow) return drawCard(m, e);
+  // OBS lets a dock open no windows, so Steezorino opens it. If it cannot, the card
+  // shows here.
+  const at = { clientX: e.clientX, clientY: e.clientY };
+  api.card(m.key, m.id).then((r) => { if (!r?.ok) drawCard(m, at); });
+}
+// far: asked for from OBS, so it does not belong to this window.
+function drawCard(m, e, far = false) {
   const key = userKey(m);
   const u = m.user;
   const c = h('section', { class: 'card', id: 'card', role: 'dialog', 'aria-label': `About ${u.name}` });
+  c.far = far;
   c.matches_ = (x) => x.key === m.key && userKey(x) === key;
   const set = (k, on) => { const l = S()[k].filter((x) => x !== key); S()[k] = on ? [...l, key] : l; save(); render(); };
   const tick = (k, text) => h('label', {}, h('input', { type: 'checkbox', checked: S()[k].includes(key), onchange: (ev) => set(k, ev.target.checked) }), text);
@@ -2648,7 +2658,7 @@ function showCard(m, e) {
       i.failed && 'Details are not available right now.',
     ];
     facts.replaceChildren(...rows.filter(Boolean).map((t) => h('div', {}, t)));
-    if (i.needSignIn && !dock) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { closeCard(c); window.focus(); showSettings('Accounts'); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
+    if (i.needSignIn && !dock) facts.append(h('div', { class: 'dim' }, h('button', { class: 'link', onclick: () => { closeCard(c); if (far) return api.openSettings('Accounts'); window.focus(); showSettings('Accounts'); } }, 'Sign in to Twitch'), ' to see photo, followers and account date.'));
   };
 
   const notes = h('textarea', { placeholder: 'Only you can see this', 'aria-label': `Notes about ${u.name}`, value: cfg.notes?.[key] || '', maxLength: 1000,
@@ -2671,7 +2681,7 @@ function showCard(m, e) {
     c.id = on ? '' : 'card';
     pin.setAttribute('aria-pressed', on);
     pin.textContent = on ? 'Pinned' : 'Pin';
-    if (!on) for (const o of [...cards]) if (o !== c && !o.pinned) closeCard(o);
+    if (!on) for (const o of [...cards]) if (o !== c && !o.pinned && o.far === c.far) closeCard(o);
   } }, 'Pin');
   const head = h('div', { class: 'top' }, face, h('div', { class: 'info' },
     h('div', { class: 'l' }, who, copy(u.login || u.name, 'name'), h('span', { class: 'grow' }), pin, h('button', { class: 'x', 'aria-label': 'Close card', onclick: () => closeCard(c) }, '×')),
@@ -2709,10 +2719,10 @@ function closeCard(c) { cards.delete(c); if (c.win) { cardWins.delete(c.win); c.
 // of this window, so it opens at once and hardly takes memory. The one that is
 // open is used again, where it was put, unless it is pinned.
 function putInWindow(c, name) {
-  let w = [...cardWins].find(([x, o]) => !x.closed && !o.pinned)?.[0];
+  let w = [...cardWins].find(([x, o]) => !x.closed && !o.pinned && o.far === c.far)?.[0];
   if (w) cards.delete(cardWins.get(w));
   else {
-    w = window.open('about:blank', `card-${uid()}`, 'popup');
+    w = window.open('about:blank', `card${c.far ? 'far' : ''}-${uid()}`, 'popup');
     if (!w) return false;
     const d = w.document;
     d.head.append(h('meta', { charset: 'utf-8' }), h('link', { rel: 'stylesheet', href: new URL('style.css', location.href).href }));
