@@ -53,6 +53,7 @@ let tray = null;
 let quitting = false;
 let resting = false; // in the tray with its window put away
 let restTimer;
+let closed = false; // put in the tray by closing the window, not opened since
 let live;
 let popups;
 let mainSources = []; // the chats in the main window's tabs
@@ -239,6 +240,7 @@ function applySources() {
   // Before new chats connect, so nothing they say is given twice.
   const news = hub.show(new Set(shown.map((s) => `${s.platform}:${s.channel}`)));
   const before = [...hub.live.keys()].join();
+  closed = closed && !(win && !win.isDestroyed() && win.isVisible());
   hub.setSources([...shown, ...dock.sources(), ...ready()]);
   if (news.length) toWindows(news);
   if (before !== [...hub.live.keys()].join()) live.soon();
@@ -282,6 +284,7 @@ function createWindow(hidden = false) {
   win.on('close', (e) => {
     if (quitting || !tray) return;
     e.preventDefault();
+    closed = true;
     win.hide();
     clearTimeout(restTimer);
     restTimer = setTimeout(rest, dev?.restAfter ?? 60_000);
@@ -427,6 +430,9 @@ async function rest() {
 function showWindow() {
   if (!app.isReady()) return;
   if (!win || win.isDestroyed()) { if (resting) { createWindow(); resting = false; } return; }
+  // Opened again after being closed, so it starts empty, as when the app starts.
+  if (closed && opt().emptyStart !== false) win.webContents.send('start-empty');
+  closed = false;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -589,7 +595,7 @@ function registerIpc(emotes, watcher, people, gotCode, picker, send) {
   const attempt = async (fn) => { try { await fn(); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } };
 
   const start = () => ({ config: config.get('ui') || null, accounts: accounts.summary(), hasEulerKey: Boolean(secrets.get('euler')), version: app.getVersion(), updateReady, mac: process.platform === 'darwin', live: live.all(), streaming });
-  handle('init', () => ({ ...start(), recent: hub.replay({ keys: hub.shown || new Set() }) }));
+  handle('init', () => ({ ...start(), empty: closed && opt().emptyStart !== false, recent: hub.replay({ keys: hub.shown || new Set() }) }));
   handle('config:save', (ui) => {
     if (!ui || typeof ui !== 'object') return;
     if ((ui.rev || 0) < rev) ui = { ...ui, rev, settings: config.get('ui').settings };

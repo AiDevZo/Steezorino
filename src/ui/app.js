@@ -94,6 +94,14 @@ let streaming = false;      // a streaming program is running
 const rooms = new Map();    // source key -> { slow, until }: when the user may write again
 const sentAt = new Map();   // source key -> when the user last wrote
 const wordsTold = new Set(); // emotes the user was told do not work somewhere
+// Marks all a split has so far as cleared. The time keeps it away when the app is
+// opened again.
+function empty(s) {
+  const gone = cleared.get(s.id) || new WeakSet();
+  for (const x of s.sources) for (const m of history.get(keyOf(x)) || []) gone.add(m);
+  cleared.set(s.id, gone);
+  s.clearedAt = Date.now();
+}
 const cleared = new Map();  // split id -> messages the user cleared there
 const drafts = new Map();   // split id -> text not sent yet
 const streamer = () => S().streamerMode === 'Enabled' || (S().streamerMode === 'Automatic' && streaming);
@@ -163,6 +171,7 @@ async function init() {
     redraw = setTimeout(render, 120);
   });
   if (!dock) { api.onBrowser(onBrowser); browser = await api.browser(); for (const t of cfg.tabs) for (const s of t.splits) if (s.watching) putWatched(s); }
+  api.onStartEmpty?.(() => { mentions = []; for (const t of cfg.tabs) for (const s of t.splits) empty(s); save(); for (const v of views) v.refill?.(); });
   api.onEmotePick?.(({ split, item }) => (views.find((v) => v.s?.id === split) || theView())?.insert?.(item));
   api.onLive((l) => { onAir = l; drawTabs(); for (const v of views) v.drawLive?.(); });
   api.onStreaming((on) => { streaming = on; coverUp(); for (const v of views) { v.drawLive?.(); v.drawStatus?.(); } });
@@ -170,6 +179,7 @@ async function init() {
   applySettings();
   drawWho();
   render();
+  if (got.empty) for (const t of cfg.tabs) for (const s of t.splits) empty(s);
   if (got.recent?.length) onBatch(got.recent); // after a restart of the window
   if (!dock) window.openCard = (m) => { drawCard(m, {}, true); return true; }; // for a name clicked in OBS
   await syncSources();
@@ -1457,11 +1467,7 @@ class SplitView {
   }
   // Empties this split only. New messages show as usual.
   clear() {
-    const gone = cleared.get(this.s.id) || new WeakSet();
-    for (const x of this.s.sources) for (const m of history.get(keyOf(x)) || []) gone.add(m);
-    cleared.set(this.s.id, gone);
-    // What was cleared stays away when the app is opened again.
-    this.s.clearedAt = Date.now();
+    empty(this.s);
     save();
     this.refill();
   }
